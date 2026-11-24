@@ -20,11 +20,8 @@ interface ActivityTabProps {
 }
 
 export function ActivityTab({ activity }: ActivityTabProps) {
-  const [selectedYear, setSelectedYear] = useState('2026');
   const [filterType, setFilterType] = useState<string>('All');
-  const [hoveredDay, setHoveredDay] = useState<{ date: string; count: number } | null>(null);
-
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const currentYear = new Date().getFullYear();
 
   const getTimelineIcon = (type: string) => {
     switch (type) {
@@ -53,16 +50,6 @@ export function ActivityTab({ activity }: ActivityTabProps) {
     });
   }, [activity.timeline, filterType]);
 
-  const activeDays = activity.activeDaysCount ?? Math.max(1, Math.min(365, Math.round(activity.contributions * 0.7) || activity.currentStreak));
-
-  const getCellColor = (level: number, active: boolean) => {
-    if (level === 4) return 'bg-emerald-800 hover:bg-emerald-900';
-    if (level === 3) return 'bg-emerald-600 hover:bg-emerald-700';
-    if (level === 2) return 'bg-emerald-500 hover:bg-emerald-600';
-    if (level === 1 || active) return 'bg-emerald-400 hover:bg-emerald-500';
-    return 'bg-slate-100 hover:bg-slate-200';
-  };
-
   return (
     <div className="space-y-6">
       {/* ── Key Activity Numbers ── */}
@@ -75,7 +62,7 @@ export function ActivityTab({ activity }: ActivityTabProps) {
             </div>
           </div>
           <div className="text-3xl font-black text-slate-900 tracking-tight">{activity.contributions}</div>
-          <div className="text-[11px] text-slate-500 mt-1 font-medium">Recorded in {selectedYear}</div>
+          <div className="text-[11px] text-slate-500 mt-1 font-medium">Recorded in {currentYear}</div>
         </div>
 
         <div className="bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-sm">

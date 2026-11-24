@@ -1,18 +1,32 @@
 import { IsString, IsOptional, IsBoolean, IsInt, Min } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiPropertyOptional } from '@nestjs/swagger';
 
 export class AutosaveAnswerDto {
-  @ApiProperty({ description: 'Problem unique slug' })
+  @ApiPropertyOptional({ description: 'Problem unique slug (for CODING questions)' })
+  @IsOptional()
   @IsString()
-  problemSlug!: string;
+  problemSlug?: string;
 
-  @ApiProperty({ description: 'Current code buffer' })
+  @ApiPropertyOptional({ description: 'Current code buffer (for CODING questions)' })
+  @IsOptional()
   @IsString()
-  code!: string;
+  code?: string;
 
-  @ApiProperty({ description: 'Programming language identifier' })
+  @ApiPropertyOptional({ description: 'Programming language identifier (for CODING questions)' })
+  @IsOptional()
   @IsString()
-  language!: string;
+  language?: string;
+
+  @ApiPropertyOptional({ description: 'MCQ question ID (for MCQ / HYBRID questions)' })
+  @IsOptional()
+  @IsString()
+  mcqId?: string;
+
+  @ApiPropertyOptional({ description: 'Selected 0-based option index for MCQ, or null to clear' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  selectedOptionIndex?: number | null;
 
   @ApiPropertyOptional({ description: 'Mark for review flag' })
   @IsOptional()

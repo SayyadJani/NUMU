@@ -1,3 +1,6 @@
+'use client';
+
+import React, { useEffect } from 'react';
 import { LandingNav } from '@/components/landing/landing-nav';
 import { LandingHero } from '@/components/landing/landing-hero';
 import {
@@ -15,8 +18,17 @@ import { BeforeAfterSection } from '@/components/landing/landing-before-after';
 import { LandingFooter } from '@/components/landing/landing-footer';
 
 export default function HomePage() {
+  useEffect(() => {
+    // Landing page strictly enforces pure brand light theme
+    document.documentElement.classList.remove('dark');
+    document.documentElement.setAttribute('data-theme', 'light');
+    if (document.body) {
+      document.body.classList.remove('dark');
+    }
+  }, []);
+
   return (
-    <div className="bg-flx-surface font-sans text-flx-text">
+    <div className="landing-root bg-flx-surface font-sans text-flx-text">
       <LandingNav />
       <main>
         {/* 1. Dark green hero + company strip */}

@@ -34,13 +34,28 @@ export const ASSETS = {
   hero: {
     dsaHeroCard: {
       src: '/assets/cards/dsa-hero-card.png',
-      alt: 'DSA & Development Mastery Visual Banner',
-      aspectRatio: '2525/1457',
+      alt: 'DSA & Algorithmic Mastery Visual Banner',
+      aspectRatio: '16/9',
     },
     dsaAssetCard: {
       src: '/assets/cards/dsa-asset-card.png',
       alt: 'Data Structures and Algorithms Concept Card',
-      aspectRatio: '2525/1457',
+      aspectRatio: '16/9',
+    },
+    devHeroCard: {
+      src: '/assets/cards/dev-hero-card.png',
+      alt: 'Fullstack Development & Production SaaS Visual Banner',
+      aspectRatio: '16/9',
+    },
+    sysdesignHeroCard: {
+      src: '/assets/cards/sysdesign-hero-card.png',
+      alt: 'System Design & Distributed Architecture Visual Banner',
+      aspectRatio: '16/9',
+    },
+    coreHeroCard: {
+      src: '/assets/cards/core-hero-card.png',
+      alt: 'Core CS Fundamentals (DBMS, OS, CN, OOPs) Visual Banner',
+      aspectRatio: '16/9',
     },
   },
   landing: {

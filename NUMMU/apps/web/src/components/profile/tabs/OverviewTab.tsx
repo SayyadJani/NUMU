@@ -113,8 +113,6 @@ export function OverviewTab({
   tests,
   onSelectTab,
 }: OverviewTabProps) {
-  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
   return (
     <div className="space-y-6">
       {/* ── Top Row: DSA Summary + Dev Skills ── */}

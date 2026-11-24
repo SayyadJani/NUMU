@@ -337,6 +337,108 @@ export default function TestResultsPage() {
           </div>
         </div>
 
+        {/* ── MCQ Breakdown (Hybrid / MCQ Tests) ── */}
+        {result.mcqResults && result.mcqResults.length > 0 && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-slate-900">
+                MCQ Breakdown ({result.mcqResults.length} Questions)
+              </h2>
+              {typeof result.mcqScore === 'number' && (
+                <span className="text-xs font-bold px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  MCQ Score: {result.mcqScore} pts
+                </span>
+              )}
+            </div>
+
+            <div className="space-y-3">
+              {result.mcqResults.map((mcq) => {
+                const isUnattempted = mcq.selectedOptionIndex === null || mcq.selectedOptionIndex === undefined;
+                return (
+                  <div
+                    key={mcq.id}
+                    className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs p-4 sm:p-5 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div
+                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 font-bold text-xs ${
+                            mcq.isCorrect
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : isUnattempted
+                                ? 'bg-slate-100 text-slate-500'
+                                : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          M{mcq.number}
+                        </div>
+                        <div>
+                          <div className="text-sm font-bold text-slate-900">{mcq.prompt}</div>
+                          {mcq.topic && (
+                            <span className="inline-block mt-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                              {mcq.topic}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <div className="text-sm font-bold text-slate-900">
+                          {mcq.marksAwarded} / {mcq.marks}
+                        </div>
+                        <div
+                          className={`text-[10px] font-bold uppercase ${
+                            mcq.isCorrect
+                              ? 'text-emerald-700'
+                              : isUnattempted
+                                ? 'text-slate-400'
+                                : 'text-rose-600'
+                          }`}
+                        >
+                          {mcq.isCorrect ? 'Correct' : isUnattempted ? 'Unattempted' : 'Incorrect'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {mcq.options.map((opt, oIdx) => {
+                        const isChosen = mcq.selectedOptionIndex === oIdx;
+                        const isCorrectOpt = mcq.correctIndex === oIdx;
+                        const letter = String.fromCharCode(65 + oIdx);
+                        return (
+                          <div
+                            key={oIdx}
+                            className={`px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                              isCorrectOpt
+                                ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-semibold'
+                                : isChosen
+                                  ? 'bg-rose-50 border-rose-300 text-rose-900 font-semibold'
+                                  : 'bg-slate-50/70 border-slate-200 text-slate-600'
+                            }`}
+                          >
+                            <span>
+                              <strong className="mr-1.5">{letter}.</strong>
+                              {opt}
+                            </span>
+                            {isCorrectOpt && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />}
+                            {isChosen && !isCorrectOpt && <XCircle className="w-3.5 h-3.5 text-rose-600 shrink-0" />}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {mcq.explanation && (
+                      <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 text-xs text-slate-700">
+                        <strong className="text-indigo-900">Explanation: </strong>
+                        {mcq.explanation}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* ── Actions Footer ── */}
         <div className="flex flex-wrap items-center justify-between gap-4 pt-6 border-t border-slate-200">
           <Link

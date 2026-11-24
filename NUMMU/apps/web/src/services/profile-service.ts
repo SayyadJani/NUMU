@@ -436,17 +436,21 @@ export const profileService = {
     }
 
     const now = new Date();
-    const rows: boolean[][] = Array.from({ length: 7 }, () => Array(52).fill(false));
-    const richDays: HeatmapDay[][] = Array.from({ length: 7 }, () => Array(52));
+    now.setHours(0, 0, 0, 0);
+    const toLocalDateStr = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+    const rows: boolean[][] = Array.from({ length: 7 }, () => Array(53).fill(false));
+    const richDays: HeatmapDay[][] = Array.from({ length: 7 }, () => Array(53));
 
     let activeDaysCount = 0;
 
-    for (let c = 51; c >= 0; c--) {
+    for (let c = 52; c >= 0; c--) {
       for (let r = 6; r >= 0; r--) {
-        const daysAgo = (51 - c) * 7 + (6 - r);
+        const daysAgo = (52 - c) * 7 + (6 - r);
         const d = new Date(now);
         d.setDate(d.getDate() - daysAgo);
-        const dateStr = d.toISOString().split('T')[0]!;
+        const dateStr = toLocalDateStr(d);
 
         const record = activityMap.get(dateStr);
         const subCount = record?.count ?? 0;

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
-import { Flame, Calendar, Clock, ChevronRight } from 'lucide-react';
+import { Flame, Calendar, Clock, ChevronRight, Sparkles, CheckCircle2 } from 'lucide-react';
 import type { ActivityData, HeatmapDay } from '@/types/profile';
 
 interface ContributionHeatmapProps {
@@ -13,6 +13,26 @@ interface ContributionHeatmapProps {
   className?: string;
 }
 
+interface MonthBlockDay {
+  date: string;
+  count: number;
+  level: HeatmapDay['level'];
+  solvedCount?: number;
+  isFuture: boolean;
+  isToday: boolean;
+  isPadding: boolean;
+  dayOfWeek: number;
+}
+
+interface MonthBlock {
+  key: string;
+  monthName: string;
+  year: number;
+  numWeeks: number;
+  weeks: MonthBlockDay[][];
+  totalContributions: number;
+}
+
 export function ContributionHeatmap({
   activity,
   title = 'Learning Activity & Heatmap',
@@ -21,110 +41,156 @@ export function ContributionHeatmap({
   onTimelineClick,
   className = '',
 }: ContributionHeatmapProps) {
+  const [viewMode, setViewMode] = useState<'rolling' | 'year'>('rolling');
   const [hoveredCell, setHoveredCell] = useState<{
     date: string;
     count: number;
-    dayOfWeek: string;
+    solvedCount?: number;
+    isFuture?: boolean;
   } | null>(null);
 
-  // Build a GitHub-style grid: columns are weeks (Sun → Sat), last column contains today.
-  const { weeks, monthLabels } = useMemo(() => {
+  const currentYear = useMemo(() => new Date().getFullYear(), []);
+
+  // Build 12 clean month-separated blocks (LeetCode / Codolio style)
+  // Row 0 = Sun, Row 1 = Mon, ..., Row 6 = Sat so day-of-week rows align across all 12 months.
+  const { monthBlocks, calculatedActiveDays } = useMemo(() => {
     const toKey = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
     const today = new Date();
     today.setHours(0, 0, 0, 0);
+    const todayKey = toKey(today);
 
-    // 1. Index incoming data by date (supports rich days and legacy boolean rows)
+    // 1. Index incoming data by YYYY-MM-DD date key
     const dayMap = new Map<string, HeatmapDay>();
     activity.heatmapDays?.forEach((row) =>
       row?.forEach((day) => {
         if (day?.date) dayMap.set(day.date, day);
       })
     );
+
     if (dayMap.size === 0 && activity.heatmapRows?.length) {
       for (let r = 0; r < 7; r++) {
         for (let c = 0; c < 52; c++) {
           if (!activity.heatmapRows[r]?.[c]) continue;
           const d = new Date(today);
           d.setDate(d.getDate() - ((51 - c) * 7 + (6 - r)));
-          dayMap.set(toKey(d), { date: toKey(d), count: 1, level: 2 });
+          const k = toKey(d);
+          dayMap.set(k, { date: k, count: 1, level: 2 });
         }
       }
     }
 
-    // 2. Start on the Sunday ~52 weeks ago so the grid ends on the current week
-    const start = new Date(today);
-    start.setDate(start.getDate() - 52 * 7);
-    start.setDate(start.getDate() - start.getDay());
-
-    const calculatedWeeks: { days: HeatmapDay[]; weekIndex: number }[] = [];
-    const labels: { weekIndex: number; monthName: string; span: number }[] = [];
-    const cursor = new Date(start);
-    let weekIndex = 0;
-
-    while (cursor <= today) {
-      const days: HeatmapDay[] = [];
-      for (let r = 0; r < 7; r++) {
-        const key = toKey(cursor);
-        const existing = dayMap.get(key);
-        const isFuture = cursor > today;
-
-        // Month label goes on the week containing the 1st of the month (GitHub rule)
-        if (cursor.getDate() === 1 && !isFuture) {
-          labels.push({
-            weekIndex,
-            monthName: cursor.toLocaleDateString('en-US', { month: 'short' }),
-            span: 0,
-          });
-        }
-
-        days.push({
-          date: key,
-          count: isFuture ? 0 : existing?.count ?? 0,
-          level: isFuture ? 0 : existing?.level ?? 0,
-          ...(existing?.solvedCount !== undefined && { solvedCount: existing.solvedCount }),
-          isCurrentYear: cursor.getFullYear() === today.getFullYear(),
-          isFuture,
-        });
-        cursor.setDate(cursor.getDate() + 1);
+    // 2. Determine the 12 months to render
+    // - 'rolling': 11 months ago up through current month (12 distinct months, zero duplicate month labels)
+    // - 'year': Jan through Dec of currentYear
+    const targetMonths: { year: number; month: number }[] = [];
+    if (viewMode === 'year') {
+      for (let m = 0; m < 12; m++) {
+        targetMonths.push({ year: today.getFullYear(), month: m });
       }
-      calculatedWeeks.push({ days, weekIndex });
-      weekIndex++;
+    } else {
+      for (let offset = 11; offset >= 0; offset--) {
+        const d = new Date(today.getFullYear(), today.getMonth() - offset, 1);
+        targetMonths.push({ year: d.getFullYear(), month: d.getMonth() });
+      }
     }
 
-    // Label the leading partial month too, if there is room before the next label
-    const firstLabelWeek = labels[0]?.weekIndex ?? calculatedWeeks.length;
-    if (firstLabelWeek >= 2) {
-      labels.unshift({
-        weekIndex: 0,
-        monthName: start.toLocaleDateString('en-US', { month: 'short' }),
-        span: 0,
-      });
-    }
+    let activeCount = 0;
+    const blocks: MonthBlock[] = targetMonths.map(({ year, month }) => {
+      const firstDay = new Date(year, month, 1);
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const leadingEmpty = firstDay.getDay(); // 0 (Sun) .. 6 (Sat)
+      const totalSlots = leadingEmpty + daysInMonth;
+      const numWeeks = Math.ceil(totalSlots / 7);
 
-    // Each label spans until the next label; drop labels too narrow to fit text
-    labels.forEach((l, i) => {
-      l.span = (labels[i + 1]?.weekIndex ?? calculatedWeeks.length) - l.weekIndex;
+      const weeks: MonthBlockDay[][] = [];
+      let monthContributions = 0;
+
+      for (let w = 0; w < numWeeks; w++) {
+        const weekDays: MonthBlockDay[] = [];
+        for (let dow = 0; dow < 7; dow++) {
+          const slotIndex = w * 7 + dow;
+          const dayNum = slotIndex - leadingEmpty + 1;
+
+          if (dayNum < 1 || dayNum > daysInMonth) {
+            weekDays.push({
+              date: '',
+              count: 0,
+              level: 0,
+              isFuture: false,
+              isToday: false,
+              isPadding: true,
+              dayOfWeek: dow,
+            });
+          } else {
+            const cellDate = new Date(year, month, dayNum);
+            cellDate.setHours(0, 0, 0, 0);
+            const dateKey = toKey(cellDate);
+            const isFuture = cellDate > today;
+            const isToday = dateKey === todayKey;
+            const existing = dayMap.get(dateKey);
+            const count = isFuture ? 0 : existing?.count ?? 0;
+            const level: HeatmapDay['level'] = isFuture ? 0 : existing?.level ?? 0;
+
+            if (count > 0 && !isFuture) {
+              activeCount++;
+              monthContributions += count;
+            }
+
+            weekDays.push({
+              date: dateKey,
+              count,
+              level,
+              ...(existing?.solvedCount !== undefined ? { solvedCount: existing.solvedCount } : {}),
+              isFuture,
+              isToday,
+              isPadding: false,
+              dayOfWeek: dow,
+            });
+          }
+        }
+        weeks.push(weekDays);
+      }
+
+      return {
+        key: `${year}-${String(month + 1).padStart(2, '0')}`,
+        monthName: firstDay.toLocaleDateString('en-US', { month: 'short' }),
+        year,
+        numWeeks,
+        weeks,
+        totalContributions: monthContributions,
+      };
     });
 
-    return { weeks: calculatedWeeks, monthLabels: labels.filter((l) => l.span >= 2) };
-  }, [activity.heatmapDays, activity.heatmapRows]);
+    return {
+      monthBlocks: blocks,
+      calculatedActiveDays: activity.activeDaysCount || activeCount,
+    };
+  }, [activity.heatmapDays, activity.heatmapRows, activity.activeDaysCount, viewMode]);
 
-  const getCellColor = (level: HeatmapDay['level'] = 0, count: number = 0) => {
-    if (count === 0 || level === 0) {
-      return 'bg-slate-100/90 border border-slate-200/50 hover:bg-slate-200/80 hover:border-slate-300';
+  const getCellColor = (day: MonthBlockDay) => {
+    if (day.isPadding) {
+      return 'invisible pointer-events-none';
     }
-    if (level === 1) {
-      return 'bg-emerald-200 border border-emerald-300/70 hover:bg-emerald-300';
+    if (day.isFuture) {
+      return 'bg-slate-100/50 dark:bg-emerald-950/20 border border-dashed border-slate-200/60 dark:border-emerald-900/30 opacity-50';
     }
-    if (level === 2) {
-      return 'bg-emerald-400 border border-emerald-500/70 hover:bg-emerald-500';
+    const todayRing = day.isToday ? 'ring-1 ring-emerald-600 dark:ring-emerald-400 ring-offset-1 dark:ring-offset-[#082218]' : '';
+
+    if (day.count === 0 || day.level === 0) {
+      return `bg-slate-200/75 dark:bg-emerald-950/50 border border-slate-300/50 dark:border-emerald-900/40 hover:bg-slate-300/80 dark:hover:bg-emerald-900/60 hover:scale-110 ${todayRing}`;
     }
-    if (level === 3) {
-      return 'bg-emerald-600 border border-emerald-700/70 hover:bg-emerald-700';
+    if (day.level === 1) {
+      return `bg-emerald-200 dark:bg-emerald-800/70 border border-emerald-300/80 dark:border-emerald-700 hover:bg-emerald-300 hover:scale-110 ${todayRing}`;
     }
-    return 'bg-[#0b5c39] border border-[#08482c] hover:bg-[#073d25]';
+    if (day.level === 2) {
+      return `bg-emerald-400 dark:bg-emerald-600 border border-emerald-500/80 dark:border-emerald-500 hover:bg-emerald-500 hover:scale-110 ${todayRing}`;
+    }
+    if (day.level === 3) {
+      return `bg-emerald-600 dark:bg-emerald-500 border border-emerald-700/80 dark:border-emerald-400 hover:bg-emerald-700 hover:scale-110 ${todayRing}`;
+    }
+    return `bg-[#0b5c39] dark:bg-emerald-400 border border-[#08482c] dark:border-emerald-300 hover:bg-[#073d25] hover:scale-110 ${todayRing}`;
   };
 
   const formatDisplayDate = (dateStr: string) => {
@@ -149,127 +215,211 @@ export function ContributionHeatmap({
   const defaultSubtitle = `${activity.contributions} total contributions in the last 12 months`;
 
   return (
-    <div className={`bg-white rounded-3xl border border-slate-200/90 p-5 sm:p-6 shadow-xs ${className}`}>
-      {/* ── Header ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+    <div
+      className={`bg-white dark:bg-[#0b2b1e] rounded-3xl border border-slate-200/90 dark:border-emerald-900/40 p-5 sm:p-6 shadow-sm transition-colors ${className}`}
+    >
+      {/* ── Top Header Row ── */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
         <div>
-          <h3 className="text-base font-bold text-slate-900">{title}</h3>
-          <p className="text-xs text-slate-500">{subtitle || defaultSubtitle}</p>
+          <div className="flex items-center gap-2.5">
+            <h3 className="text-base font-bold text-slate-900 dark:text-white">{title}</h3>
+            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/50">
+              <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+              {calculatedActiveDays} Active {calculatedActiveDays === 1 ? 'Day' : 'Days'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle || defaultSubtitle}</p>
         </div>
 
-        {showTimelineLink && onTimelineClick && (
-          <button
-            onClick={onTimelineClick}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700 hover:text-emerald-800 transition-colors cursor-pointer"
-          >
-            <span>Activity History &amp; Timeline</span>
-            <ChevronRight className="w-3.5 h-3.5" />
-          </button>
-        )}
-      </div>
-
-      {/* ── Hover Status Bar ── */}
-      <div className="h-6 flex items-center mb-1 text-[11px] font-medium">
-        {hoveredCell ? (
-          <span className="text-emerald-900 bg-emerald-50 border border-emerald-200/80 px-2.5 py-0.5 rounded-md animate-in fade-in duration-100">
-            <strong>{hoveredCell.count}</strong> {hoveredCell.count === 1 ? 'contribution' : 'contributions'} on{' '}
-            {formatDisplayDate(hoveredCell.date)}
-          </span>
-        ) : (
-          <span className="text-slate-400">Hover over any square to view daily coding activity</span>
-        )}
-      </div>
-
-      {/* ── Heatmap Grid Container ── */}
-      <div className="overflow-x-auto pb-1">
-        {/* Single CSS grid: column 1 = day labels, columns 2..N+1 = weeks.
-            Month labels share the same columns, so they always line up with the cells. */}
-        <div
-          className="grid gap-[3px] min-w-[620px] select-none"
-          style={{ gridTemplateColumns: `28px repeat(${weeks.length}, minmax(0, 1fr))` }}
-        >
-          {/* Months Row */}
-          {monthLabels.map((label) => (
-            <span
-              key={`m-${label.weekIndex}`}
-              className="row-start-1 text-[10px] leading-4 text-slate-400 font-mono whitespace-nowrap overflow-hidden"
-              style={{ gridColumn: `${label.weekIndex + 2} / span ${label.span}` }}
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Range Switcher: Past 12 Months vs Current Year */}
+          <div className="inline-flex items-center bg-slate-100 dark:bg-[#082218] p-0.5 rounded-xl border border-slate-200/70 dark:border-emerald-900/40 text-[11px] font-semibold">
+            <button
+              type="button"
+              onClick={() => setViewMode('rolling')}
+              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                viewMode === 'rolling'
+                  ? 'bg-white dark:bg-[#0b5c39] text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
             >
-              {label.monthName}
-            </span>
-          ))}
-
-          {/* Day Labels (GitHub style: Mon / Wed / Fri on Sun-first rows) */}
-          {['', 'Mon', '', 'Wed', '', 'Fri', ''].map((name, rIdx) => (
-            <span
-              key={`d-${rIdx}`}
-              className="col-start-1 text-[9px] text-slate-400 font-mono flex items-center"
-              style={{ gridRow: rIdx + 2 }}
+              Past 12 Months
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('year')}
+              className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer ${
+                viewMode === 'year'
+                  ? 'bg-white dark:bg-[#0b5c39] text-slate-900 dark:text-white shadow-2xs'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+              }`}
             >
-              {name}
-            </span>
-          ))}
+              {currentYear}
+            </button>
+          </div>
 
-          {/* Day cells */}
-          {weeks.map(({ days, weekIndex }) =>
-            days.map((day, rIdx) => (
-              <div
-                key={`${weekIndex}-${rIdx}`}
-                style={{ gridColumn: weekIndex + 2, gridRow: rIdx + 2 }}
-                onMouseEnter={
-                  day.isFuture
-                    ? undefined
-                    : () =>
-                        setHoveredCell({
-                          date: day.date,
-                          count: day.count,
-                          dayOfWeek: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][rIdx] || '',
-                        })
-                }
-                onMouseLeave={() => setHoveredCell(null)}
-                className={`aspect-square w-full rounded-[2px] transition-colors duration-100 ${
-                  day.isFuture ? 'invisible' : getCellColor(day.level, day.count)
-                }`}
-              />
-            ))
+          {showTimelineLink && onTimelineClick && (
+            <button
+              type="button"
+              onClick={onTimelineClick}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-50/80 dark:bg-emerald-950/60 hover:bg-emerald-100/80 dark:hover:bg-emerald-900/60 border border-emerald-200/70 dark:border-emerald-800/50 text-xs font-semibold text-emerald-700 dark:text-emerald-300 transition-colors cursor-pointer"
+            >
+              <span>Activity History &amp; Timeline</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           )}
         </div>
       </div>
 
-      {/* ── Footer: Streaks, Total Hours & Legend ── */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mt-4 pt-4 border-t border-slate-100">
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs">
-          <div className="flex items-center gap-2">
-            <Flame className="w-4 h-4 text-orange-500" />
-            <span className="text-slate-500">
-              Current Streak: <strong className="text-slate-800 font-semibold">{activity.currentStreak} days</strong>
-            </span>
+      {/* ── Framed Heatmap Stage ── */}
+      <div className="rounded-2xl bg-slate-50/75 dark:bg-[#082218]/80 border border-slate-200/75 dark:border-emerald-900/40 p-3.5 sm:p-4">
+        {/* Top Bar inside Stage: Hover Detail Pill + Color Scale Legend */}
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 min-h-[24px]">
+          <div className="text-[11px] font-medium flex items-center">
+            {hoveredCell ? (
+              <span className="inline-flex items-center gap-1.5 text-emerald-950 dark:text-emerald-200 bg-white dark:bg-[#0b2b1e] border border-emerald-200 dark:border-emerald-800/60 px-2.5 py-0.5 rounded-lg shadow-2xs">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    hoveredCell.count > 0 ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                  }`}
+                />
+                {hoveredCell.isFuture ? (
+                  <span>
+                    Upcoming date: <strong>{formatDisplayDate(hoveredCell.date)}</strong>
+                  </span>
+                ) : (
+                  <span>
+                    <strong>{hoveredCell.count}</strong>{' '}
+                    {hoveredCell.count === 1 ? 'contribution' : 'contributions'}
+                    {hoveredCell.solvedCount ? ` (${hoveredCell.solvedCount} solved)` : ''} on{' '}
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">
+                      {formatDisplayDate(hoveredCell.date)}
+                    </span>
+                  </span>
+                )}
+              </span>
+            ) : (
+              <span className="text-slate-400 dark:text-slate-500 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                <span>Hover over any day square to inspect daily coding &amp; learning activity</span>
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-2">
-            <Calendar className="w-4 h-4 text-blue-500" />
-            <span className="text-slate-500">
-              Longest Streak: <strong className="text-slate-800 font-semibold">{activity.longestStreak} days</strong>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-emerald-600" />
-            <span className="text-slate-500">
-              Total Hours: <strong className="text-slate-800 font-semibold">{activity.totalLearningHours} hrs</strong>
-            </span>
+          {/* Legend */}
+          <div className="flex items-center gap-1.5 text-[10px] text-slate-400 dark:text-slate-500 font-medium select-none ml-auto">
+            <span>Less</span>
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-slate-200/75 dark:bg-emerald-950/50 border border-slate-300/50 dark:border-emerald-900/40" />
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-200 dark:bg-emerald-800/70 border border-emerald-300/80 dark:border-emerald-700" />
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-400 dark:bg-emerald-600 border border-emerald-500/80 dark:border-emerald-500" />
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-600 dark:bg-emerald-500 border border-emerald-700/80 dark:border-emerald-400" />
+            <span className="w-2.5 h-2.5 rounded-[2px] bg-[#0b5c39] dark:bg-emerald-400 border border-[#08482c] dark:border-emerald-300" />
+            <span>More</span>
           </div>
         </div>
 
-        {/* Legend */}
-        <div className="flex items-center gap-1.5 text-[10px] text-slate-400 font-mono select-none">
-          <span>Less</span>
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-slate-100/90 border border-slate-200/50" />
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-200 border border-emerald-300/70" />
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-400 border border-emerald-500/70" />
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-emerald-600 border border-emerald-700/70" />
-          <span className="w-2.5 h-2.5 rounded-[2px] bg-[#0b5c39] border border-[#08482c]" />
-          <span>More</span>
+        {/* 12 Month-Separated Blocks Grid */}
+        <div className="overflow-x-auto no-scrollbar pb-0.5">
+          <div className="min-w-[680px] flex items-start gap-2 select-none">
+            {/* Day-of-Week Labels Column (Sun..Sat, showing Mon/Wed/Fri) */}
+            <div className="grid grid-rows-7 gap-[3px] pr-1 pt-0.5 shrink-0">
+              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((dayLabel, idx) => (
+                <div
+                  key={dayLabel}
+                  className="h-[10px] sm:h-[11px] flex items-center text-[9px] font-mono text-slate-400 dark:text-slate-500 leading-none"
+                >
+                  {idx === 1 || idx === 3 || idx === 5 ? dayLabel : ''}
+                </div>
+              ))}
+            </div>
+
+            {/* 12 Month Columns */}
+            <div className="flex-1 flex items-start justify-between gap-2 sm:gap-2.5">
+              {monthBlocks.map((block) => (
+                <div key={block.key} className="flex flex-col items-center">
+                  {/* Week Columns inside this Month */}
+                  <div className="flex items-start gap-[3px] pt-0.5">
+                    {block.weeks.map((week, wIdx) => (
+                      <div key={`${block.key}-w-${wIdx}`} className="grid grid-rows-7 gap-[3px]">
+                        {week.map((day, dIdx) => (
+                          <div
+                            key={`${block.key}-${wIdx}-${dIdx}`}
+                            onMouseEnter={
+                              day.isPadding
+                                ? undefined
+                                : () =>
+                                    setHoveredCell({
+                                      date: day.date,
+                                      count: day.count,
+                                      ...(day.solvedCount !== undefined
+                                        ? { solvedCount: day.solvedCount }
+                                        : {}),
+                                      isFuture: day.isFuture,
+                                    })
+                            }
+                            onMouseLeave={() => setHoveredCell(null)}
+                            className={`w-[10px] h-[10px] sm:w-[11px] sm:h-[11px] rounded-[2.5px] transition-all duration-100 ${getCellColor(
+                              day
+                            )}`}
+                          />
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Centered Month Label underneath its Month Block */}
+                  <span className="mt-2 text-[10px] font-semibold text-slate-400 dark:text-slate-500 font-mono tracking-tight">
+                    {block.monthName}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Footer: Structured Streak & Activity Badges ── */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mt-4">
+        <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-slate-50/80 dark:bg-[#082218] border border-slate-200/70 dark:border-emerald-900/40">
+          <div className="w-8 h-8 rounded-xl bg-orange-50 dark:bg-orange-950/60 border border-orange-200/70 dark:border-orange-800/40 flex items-center justify-center shrink-0">
+            <Flame className="w-4 h-4 text-orange-500" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Current Streak
+            </div>
+            <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+              {activity.currentStreak} {activity.currentStreak === 1 ? 'day' : 'days'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-slate-50/80 dark:bg-[#082218] border border-slate-200/70 dark:border-emerald-900/40">
+          <div className="w-8 h-8 rounded-xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200/70 dark:border-blue-800/40 flex items-center justify-center shrink-0">
+            <Calendar className="w-4 h-4 text-blue-500" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Longest Streak
+            </div>
+            <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+              {activity.longestStreak} {activity.longestStreak === 1 ? 'day' : 'days'}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-3 px-3.5 py-2.5 rounded-2xl bg-slate-50/80 dark:bg-[#082218] border border-slate-200/70 dark:border-emerald-900/40">
+          <div className="w-8 h-8 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200/70 dark:border-emerald-800/40 flex items-center justify-center shrink-0">
+            <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          </div>
+          <div className="min-w-0">
+            <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+              Total Learning Hours
+            </div>
+            <div className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white">
+              {activity.totalLearningHours} hrs
+            </div>
+          </div>
         </div>
       </div>
     </div>

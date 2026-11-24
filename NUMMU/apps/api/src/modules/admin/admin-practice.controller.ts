@@ -328,7 +328,7 @@ export class AdminPracticeController {
   @ApiOperation({ summary: 'Admin: Update Core CS syllabus topic' })
   updateCoreTopic(
     @Param('id') id: string,
-    @Body() body: { title?: string; order?: number },
+    @Body() body: { title?: string; slug?: string; subjectId?: string; order?: number },
   ) {
     return this.practiceService.updateCoreTopic(id, body);
   }
@@ -361,6 +361,7 @@ export class AdminPracticeController {
     @Param('id') id: string,
     @Body()
     body: {
+      topicId?: string;
       title?: string;
       difficulty?: Difficulty;
       explanation?: string;
@@ -374,6 +375,13 @@ export class AdminPracticeController {
   @ApiOperation({ summary: 'Admin: Delete Core CS question' })
   deleteCoreQuestion(@Param('id') id: string) {
     return this.practiceService.deleteCoreQuestion(id);
+  }
+
+  @Post('core/seed')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin: Ensure default Core CS subjects, topics, and questions are seeded' })
+  seedCoreCurriculum() {
+    return this.practiceService.ensureCoreSeeded(true);
   }
 }
 

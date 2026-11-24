@@ -24,6 +24,7 @@ import {
   ExternalLink,
   Calculator,
   Sparkles,
+  ListChecks,
 } from 'lucide-react';
 import {
   adminApi,
@@ -31,6 +32,7 @@ import {
   type AdminTestItem,
   type ProblemItem,
   type ContentStatus,
+  type McqQuestionItem,
 } from '@/lib/api';
 import {
   PageHeader,
@@ -75,7 +77,9 @@ interface TestFormState {
   disableCopyPaste: boolean;
   description: string;
   instructions: string;
+  testType: 'CODING' | 'MCQ' | 'HYBRID';
   questions: ArrangedQuestion[];
+  mcqQuestions: McqQuestionItem[];
 }
 
 const emptyTestForm = (): TestFormState => ({
@@ -96,7 +100,9 @@ const emptyTestForm = (): TestFormState => ({
   description: 'End-to-end proctored weekly DSA coding assessment.',
   instructions:
     '1. Full-screen mode is mandatory throughout the assessment.\n2. Switching tabs more than 3 times will automatically terminate and submit your test.\n3. Both sample and hidden test cases determine your final score.',
+  testType: 'CODING',
   questions: [],
+  mcqQuestions: [],
 });
 
 export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'success' | 'error') => void }) {
@@ -190,6 +196,7 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
       disableCopyPaste: t.disableCopyPaste ?? true,
       description: t.description || '',
       instructions: t.instructions || '',
+      testType: (t.testType as 'CODING' | 'MCQ' | 'HYBRID') || (t.mcqQuestions?.length ? (t.questions?.length ? 'HYBRID' : 'MCQ') : 'CODING'),
       questions: (t.questions || []).map((q) => ({
         problemId: q.problem.id,
         slug: q.problem.slug,
@@ -197,6 +204,15 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
         difficulty: q.problem.difficulty,
         marks: q.marks,
       })),
+      mcqQuestions: Array.isArray(t.mcqQuestions) ? t.mcqQuestions.map((m) => ({
+        id: m.id,
+        prompt: m.prompt,
+        options: Array.isArray(m.options) && m.options.length >= 2 ? [...m.options] : ['', '', '', ''],
+        correctIndex: typeof m.correctIndex === 'number' ? m.correctIndex : 0,
+        marks: typeof m.marks === 'number' ? m.marks : 5,
+        explanation: m.explanation || '',
+        topic: m.topic || '',
+      })) : [],
     });
     setDefaultQuestionMarks(20);
     setBankSearch('');
@@ -259,6 +275,51 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
     }));
   };
 
+  const addMcqQuestion = () => {
+    const newId = `mcq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setForm((prev) => ({
+      ...prev,
+      mcqQuestions: [
+        ...prev.mcqQuestions,
+        {
+          id: newId,
+          prompt: '',
+          options: ['', '', '', ''],
+          correctIndex: 0,
+          marks: 5,
+          explanation: '',
+          topic: '',
+        },
+      ],
+    }));
+  };
+
+  const updateMcqQuestion = (idx: number, patch: Partial<McqQuestionItem>) => {
+    setForm((prev) => ({
+      ...prev,
+      mcqQuestions: prev.mcqQuestions.map((m, i) => (i === idx ? { ...m, ...patch } : m)),
+    }));
+  };
+
+  const updateMcqOption = (qIdx: number, optIdx: number, value: string) => {
+    setForm((prev) => ({
+      ...prev,
+      mcqQuestions: prev.mcqQuestions.map((m, i) => {
+        if (i !== qIdx) return m;
+        const nextOpts = [...m.options];
+        nextOpts[optIdx] = value;
+        return { ...m, options: nextOpts };
+      }),
+    }));
+  };
+
+  const removeMcqQuestion = (idx: number) => {
+    setForm((prev) => ({
+      ...prev,
+      mcqQuestions: prev.mcqQuestions.filter((_, i) => i !== idx),
+    }));
+  };
+
   const moveQuestion = (idx: number, direction: -1 | 1) => {
     const targetIdx = idx + direction;
     if (targetIdx < 0 || targetIdx >= form.questions.length) return;
@@ -269,17 +330,46 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
     setForm({ ...form, questions: next });
   };
 
-  const totalArrangedMarks = form.questions.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
+  const codingMarks = form.testType === 'MCQ'
+    ? 0
+    : form.questions.reduce((acc, q) => acc + (Number(q.marks) || 0), 0);
+  const mcqMarks = form.testType === 'CODING'
+    ? 0
+    : form.mcqQuestions.reduce((acc, m) => acc + (Number(m.marks) || 0), 0);
+  const totalArrangedMarks = codingMarks + mcqMarks;
 
   const handleSaveTest = async () => {
     if (!form.title.trim()) {
       onNotify('Test title is required', 'error');
       return;
     }
-    if (form.questions.length === 0) {
-      onNotify('Assign at least one question to the test paper', 'error');
+    const activeCoding = form.testType === 'MCQ' ? [] : form.questions;
+    const activeMcqs = form.testType === 'CODING' ? [] : form.mcqQuestions;
+
+    if (activeCoding.length === 0 && activeMcqs.length === 0) {
+      onNotify('Assign at least one coding question or MCQ to the test paper', 'error');
       return;
     }
+
+    for (let i = 0; i < activeMcqs.length; i++) {
+      const m = activeMcqs[i];
+      if (!m) continue;
+      if (!m.prompt.trim()) {
+        onNotify(`MCQ #${i + 1} is missing a question prompt`, 'error');
+        return;
+      }
+      if (m.options.some((o) => !o.trim())) {
+        onNotify(`MCQ #${i + 1} must have all options filled in`, 'error');
+        return;
+      }
+    }
+
+    const effectiveTestType: 'CODING' | 'MCQ' | 'HYBRID' =
+      activeCoding.length > 0 && activeMcqs.length > 0
+        ? 'HYBRID'
+        : activeMcqs.length > 0
+          ? 'MCQ'
+          : 'CODING';
 
     const payload = {
       title: form.title.trim(),
@@ -289,6 +379,7 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
       passPercentage: Number(form.passPercentage) || 60,
       totalMarks: form.totalMarks || Math.max(1, totalArrangedMarks),
       status: form.status,
+      testType: effectiveTestType,
       startTime: form.scheduleEnabled && form.startTime ? new Date(form.startTime).toISOString() : null,
       endTime: form.scheduleEnabled && form.endTime ? new Date(form.endTime).toISOString() : null,
       maxTabSwitches: Number(form.maxTabSwitches) || 3,
@@ -296,10 +387,19 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
       disableCopyPaste: form.disableCopyPaste,
       description: form.description.trim() || undefined,
       instructions: form.instructions.trim() || undefined,
-      questions: form.questions.map((q, idx) => ({
+      questions: activeCoding.map((q, idx) => ({
         problemIdOrSlug: q.problemId,
         marks: Number(q.marks) || 20,
         orderIndex: idx + 1,
+      })),
+      mcqQuestions: activeMcqs.map((m, idx) => ({
+        id: m.id || `mcq-${idx + 1}`,
+        prompt: m.prompt.trim(),
+        options: m.options.map((o) => o.trim()),
+        correctIndex: Number(m.correctIndex) || 0,
+        marks: Number(m.marks) || 5,
+        explanation: m.explanation?.trim() || undefined,
+        topic: m.topic?.trim() || undefined,
       })),
     };
 
@@ -852,6 +952,36 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
             </div>
           </div>
 
+          {/* Test Format Selector (Coding / Hybrid / MCQ) */}
+          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <span className="text-xs font-bold text-slate-800">Test Paper Format</span>
+              <p className="text-[11px] text-slate-500">
+                Choose Coding only, MCQ only, or a Hybrid assessment combining both sections
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {([
+                { value: 'CODING', label: 'Coding Only' },
+                { value: 'HYBRID', label: 'Hybrid (Coding + MCQ)' },
+                { value: 'MCQ', label: 'MCQ Only' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setForm({ ...form, testType: opt.value })}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    form.testType === opt.value
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Marking Toolbar (Default Marking & Overall Target) */}
           <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/90 flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2">
@@ -898,6 +1028,7 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
           </div>
 
           {/* Interactive Dual-Pane Question Format Arranger */}
+          {form.testType !== 'MCQ' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
             {/* Left Pane: Question Bank Picker */}
             <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 flex flex-col h-80">
@@ -1027,6 +1158,123 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
               </div>
             </div>
           </div>
+          )}
+
+          {/* MCQ Questions Builder (Hybrid / MCQ Only) */}
+          {form.testType !== 'CODING' && (
+            <div className="border border-indigo-200 rounded-2xl p-4 bg-indigo-50/30 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ListChecks className="w-4 h-4 text-indigo-700" />
+                  <span className="text-xs font-extrabold text-slate-900">
+                    MCQ Section ({form.mcqQuestions.length} Questions • {mcqMarks} Marks)
+                  </span>
+                </div>
+                <Button type="button" size="sm" variant="primary" icon={Plus} onClick={addMcqQuestion}>
+                  Add MCQ Question
+                </Button>
+              </div>
+
+              {form.mcqQuestions.length === 0 ? (
+                <div className="p-6 text-center rounded-xl border border-dashed border-indigo-200 bg-white/70 text-xs text-slate-500">
+                  No MCQ questions added yet. Click &quot;Add MCQ Question&quot; to author multiple-choice questions for this test.
+                </div>
+              ) : (
+                <div className="space-y-3 max-h-[380px] overflow-y-auto pr-1">
+                  {form.mcqQuestions.map((mcq, qIdx) => (
+                    <div
+                      key={mcq.id || qIdx}
+                      className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-xs space-y-3"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-indigo-700">
+                          MCQ #{qIdx + 1}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <Input
+                            value={mcq.topic || ''}
+                            onChange={(e) => updateMcqQuestion(qIdx, { topic: e.target.value })}
+                            placeholder="Topic (optional)"
+                            className="w-36 py-1 px-2 text-xs"
+                          />
+                          <div className="flex items-center gap-1">
+                            <span className="text-[11px] font-bold text-slate-500">Marks:</span>
+                            <Input
+                              type="number"
+                              min={1}
+                              value={mcq.marks}
+                              onChange={(e) => updateMcqQuestion(qIdx, { marks: Number(e.target.value) || 1 })}
+                              className="w-16 py-1 px-2 text-center font-bold text-xs"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => removeMcqQuestion(qIdx)}
+                            className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 cursor-pointer"
+                            title="Remove MCQ"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <Textarea
+                        rows={2}
+                        value={mcq.prompt}
+                        onChange={(e) => updateMcqQuestion(qIdx, { prompt: e.target.value })}
+                        placeholder="Enter MCQ question prompt..."
+                        className="text-xs"
+                      />
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {mcq.options.map((opt, oIdx) => {
+                          const isCorrect = mcq.correctIndex === oIdx;
+                          const letter = String.fromCharCode(65 + oIdx);
+                          return (
+                            <div
+                              key={oIdx}
+                              className={`flex items-center gap-2 p-1.5 rounded-xl border transition-colors ${
+                                isCorrect
+                                  ? 'border-emerald-400 bg-emerald-50/70'
+                                  : 'border-slate-200 bg-slate-50/60'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => updateMcqQuestion(qIdx, { correctIndex: oIdx })}
+                                className={`w-6 h-6 rounded-lg text-[11px] font-extrabold shrink-0 cursor-pointer transition-colors ${
+                                  isCorrect
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-100'
+                                }`}
+                                title={`Mark Option ${letter} as correct`}
+                              >
+                                {letter}
+                              </button>
+                              <input
+                                type="text"
+                                value={opt}
+                                onChange={(e) => updateMcqOption(qIdx, oIdx, e.target.value)}
+                                placeholder={`Option ${letter}`}
+                                className="w-full bg-transparent text-xs text-slate-800 focus:outline-none"
+                              />
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <Input
+                        value={mcq.explanation || ''}
+                        onChange={(e) => updateMcqQuestion(qIdx, { explanation: e.target.value })}
+                        placeholder="Explanation shown after submission (optional)..."
+                        className="text-xs py-1.5"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <FormField label="Short Description">

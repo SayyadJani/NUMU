@@ -100,7 +100,7 @@ export function AuthRegisterShowcase() {
       {/* ── Top Header: Brand Logo & Title Lockup ── */}
       <div className="relative z-10 space-y-3 shrink-0">
         <Link href="/" className="inline-flex items-center">
-          <Logo size="md" />
+          <Logo size="md" theme="light" />
         </Link>
 
         <div className="space-y-1.5 text-left pt-1">

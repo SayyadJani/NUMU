@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import { DsaPageSkeleton } from '@/components/practice/practice-skeletons';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -16,7 +17,9 @@ import {
   CheckCircle2,
   Layers,
   ShieldCheck,
+  StickyNote,
 } from 'lucide-react';
+import { DsaQuickNoteModal, getSavedDsaNotesMap } from '@/components/practice/dsa-problem-notes';
 import { progressService } from '@/services/progress.service';
 import { dsaService } from '@/services/dsa.service';
 import { practiceService, type DailyChallengeResponse, type CuratedPracticeItem } from '@/services/practice.service';
@@ -104,6 +107,7 @@ function DiffBadge({ d }: { d: string }) {
 
 export default function DsaPage() {
   const searchParams = useSearchParams();
+  const [loading, setLoading] = useState(true);
   const [overview, setOverview] = useState<ProgressOverviewDto | null>(null);
   const [topicSummary, setTopicSummary] = useState<TopicProgressSummary | null>(null);
   const [activity, setActivity] = useState<ActivitySummaryDto | null>(null);
@@ -115,6 +119,22 @@ export default function DsaPage() {
   const [curatedProblems, setCuratedProblems] = useState<CuratedPracticeItem[]>([]);
   const [bookmarked, setBookmarked] = useState<string[]>([]);
   const [expandedTopics, setExpandedTopics] = useState<Record<string, boolean>>({});
+  const [notedSlugs, setNotedSlugs] = useState<Record<string, boolean>>({});
+  const [activeNoteProblem, setActiveNoteProblem] = useState<{
+    slug: string;
+    title: string;
+    difficulty?: string;
+    topicName?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const map = getSavedDsaNotesMap();
+    const flags: Record<string, boolean> = {};
+    Object.keys(map).forEach((k) => {
+      if (map[k]?.content?.trim()) flags[k] = true;
+    });
+    setNotedSlugs(flags);
+  }, []);
 
   useEffect(() => {
     const topicParam = searchParams.get('topic');
@@ -183,6 +203,7 @@ export default function DsaPage() {
       if (curatedRes.status === 'fulfilled' && curatedRes.value) {
         setCuratedProblems(curatedRes.value);
       }
+      setLoading(false);
     });
 
     return () => {
@@ -264,13 +285,15 @@ export default function DsaPage() {
     }
   };
 
+  if (loading) return <DsaPageSkeleton />;
+
   return (
     <div className="p-5 space-y-5">
       {/* ══ ROW 1: Hero | Stats 2x2 | Consistency ════════════════════════ */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Hero Card */}
         <div
-          className="col-span-1 lg:col-span-5 relative rounded-2xl overflow-hidden p-6 flex flex-col justify-between min-h-[220px] bg-[#140e38] shadow-sm border border-slate-200/80"
+          className="col-span-1 lg:col-span-5 relative rounded-2xl overflow-hidden p-6 flex flex-col justify-between min-h-[220px] bg-[#071a14] shadow-sm border border-slate-200/80"
           style={{
             backgroundImage: `url(${ASSETS.hero.dsaHeroCard.src})`,
             backgroundSize: 'cover',
@@ -297,13 +320,13 @@ export default function DsaPage() {
                     ? `/dashboard/dsa/problems/${nextUnsolvedProblem.slug}`
                     : '/dashboard/dsa/problems/two-sum') as NextLinkHref
                 }
-                className="flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold rounded-xl transition-all shadow-lg shadow-emerald-900/40"
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold rounded-xl transition-all shadow-lg shadow-emerald-900/40 whitespace-nowrap"
               >
-                Start Practicing <ArrowRight className="w-3.5 h-3.5" />
+                Start Practicing <ArrowRight className="w-3.5 h-3.5 shrink-0" />
               </Link>
               <Link
                 href="/dashboard/dsa/patterns"
-                className="flex items-center gap-1.5 px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded-xl border border-white/20 transition-all backdrop-blur-md"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded-xl border border-white/20 transition-all backdrop-blur-md whitespace-nowrap"
               >
                 View Roadmap
               </Link>
@@ -592,12 +615,38 @@ export default function DsaPage() {
                                 </Link>
                               </div>
 
-                              <div className="flex items-center gap-2.5 shrink-0">
+                              <div className="flex items-center gap-2 shrink-0">
                                 <DiffBadge d={prob.difficulty} />
                                 <button
                                   type="button"
+                                  onClick={() =>
+                                    setActiveNoteProblem({
+                                      slug: prob.slug,
+                                      title: prob.title,
+                                      difficulty: prob.difficulty,
+                                      topicName: topic.name,
+                                    })
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition-colors cursor-pointer ${
+                                    notedSlugs[prob.slug]
+                                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                                      : 'bg-white border-slate-200 text-slate-500 hover:text-emerald-700 hover:border-emerald-200'
+                                  }`}
+                                  title="Add or view personal note for this problem"
+                                >
+                                  <StickyNote
+                                    className={`w-3.5 h-3.5 ${
+                                      notedSlugs[prob.slug] ? 'text-amber-600' : 'text-slate-400'
+                                    }`}
+                                  />
+                                  <span className="hidden sm:inline">
+                                    {notedSlugs[prob.slug] ? 'Note ✓' : 'Note'}
+                                  </span>
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => toggleBm(prob.id)}
-                                  className="text-slate-300 hover:text-emerald-600 transition-colors cursor-pointer"
+                                  className="text-slate-300 hover:text-emerald-600 transition-colors cursor-pointer p-1"
                                   title="Bookmark problem"
                                 >
                                   <Bookmark
@@ -958,6 +1007,15 @@ export default function DsaPage() {
           </div>
         </div>
       </div>
+
+      {/* Quick Problem Note Modal */}
+      <DsaQuickNoteModal
+        problem={activeNoteProblem}
+        onClose={() => setActiveNoteProblem(null)}
+        onSaved={(slug, hasNote) =>
+          setNotedSlugs((prev) => ({ ...prev, [slug]: hasNote }))
+        }
+      />
     </div>
   );
 }

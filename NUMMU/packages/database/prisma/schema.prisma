@@ -1,5 +1,25 @@
-// This is your Prisma schema file.
-// Learn more: https://pris.ly/d/prisma-schema
+// ============================================================================
+// NUMU Ed-Tech Platform — Authoritative PostgreSQL / Prisma Schema
+// ============================================================================
+// Architecture Overview:
+//   - Database: PostgreSQL (single primary instance currently; CUID primary keys)
+//   - Core Domains:
+//       1. Identity, RBAC, Sessions & Multi-Tenant Organizations
+//       2. DSA Problem Bank, Judge0 Execution & Submission Pipeline
+//       3. Gamification (Append-Only XP Ledger + Badges)
+//       4. Proctored Assessments & Hybrid Tests (Coding + MCQ)
+//       5. Student Notes & Curated DSA Hub Scheduling
+//       6. Learning Tracks (Development, System Design, Core CS)
+//       7. Broadcast & Targeted Notifications with Per-User Read Receipts
+//   - Notes for Scalable System Design:
+//       * High-write tables: `submissions`, `test_answers`, `test_violations`,
+//         `xp_transactions`, `sessions`, `notification_reads`.
+//       * Heavy text/JSON blobs: `Problem.description/boilerplate`, `Submission.code/stdout`,
+//         `Test.mcqQuestions`, `TestAttempt.mcqAnswers`, `TestAnswer.code`.
+//       * Multi-tenancy today is scoped via `Organization` / `OrganizationMember`
+//         and optional `organizationId` on curated problems; `Test` / `Problem` are
+//         currently global/platform-wide unless tenant-scoped in future scaling.
+// ============================================================================
 
 generator client {
   provider = "prisma-client-js"
@@ -14,6 +34,11 @@ datasource db {
 // Enums
 // ─────────────────────────────────────────────
 
+/// Platform-wide RBAC roles.
+/// - STUDENT: Default learner role (practice, tests, notes, leaderboard).
+/// - TRAINER: Can author content/tests and use trainer preview/sandbox mode.
+/// - COLLEGE_ADMIN: Manages cohort/organization students and analytics.
+/// - PLATFORM_ADMIN: Full administrative access across all tenants and system settings.
 enum Role {
   STUDENT
   TRAINER
@@ -21,6 +46,7 @@ enum Role {
   PLATFORM_ADMIN
 }
 
+/// Organization/college-level membership role for multi-tenant scoping.
 enum OrganizationRole {
   OWNER
   ADMIN
@@ -28,24 +54,30 @@ enum OrganizationRole {
   MEMBER
 }
 
+/// Standard 3-tier difficulty classification used across DSA, Dev, System Design, and Core CS.
 enum Difficulty {
   EASY
   MEDIUM
   HARD
 }
 
+/// Publishing lifecycle for problems, tests, and dev projects.
+/// Only PUBLISHED items are exposed to students; ARCHIVED performs soft-deletion.
 enum ContentStatus {
   DRAFT
   PUBLISHED
   ARCHIVED
 }
 
+/// State machine for a student's proctored test attempt:
+/// IN_PROGRESS -> SUBMITTED (manual submit or auto-submit on violation) | EXPIRED (timer elapsed).
 enum TestAttemptStatus {
   IN_PROGRESS
   SUBMITTED
   EXPIRED
 }
 
+/// Asynchronous Judge0 execution queue status for code submissions.
 enum SubmissionStatus {
   QUEUED
   PROCESSING
@@ -53,6 +85,7 @@ enum SubmissionStatus {
   FAILED
 }
 
+/// Authoritative evaluation verdict returned by Judge0 / local comparator.
 enum SubmissionVerdict {
   PENDING
   ACCEPTED
@@ -64,15 +97,21 @@ enum SubmissionVerdict {
   INTERNAL_ERROR
 }
 
+/// Determines how student code is wrapped and executed on Judge0:
+/// - FUNCTION: LeetCode-style signature; backend wraps user function with driver harness (`functionContract`).
+/// - STDIN_STDOUT: Competitive-programming style; user program reads stdin and prints stdout directly.
 enum ExecutionMode {
   FUNCTION
   STDIN_STDOUT
 }
 
 // ─────────────────────────────────────────────
-// Models
+// 1. Identity, Authentication & Multi-Tenancy
 // ─────────────────────────────────────────────
 
+/// Core user account shared by Student Web App (@numu/web) and Admin Console (@numu/admin).
+/// Auth uses HttpOnly cookies backed by server-side `Session` + rotating `RefreshToken` records
+/// (no browser localStorage token persistence).
 model User {
   id                  String               @id @default(cuid())
   email               String               @unique
@@ -104,6 +143,7 @@ model User {
   @@map("users")
 }
 
+/// Extended learner/trainer profile (1:1 with User). Separated from `users` to keep auth queries lean.
 model Profile {
   id          String   @id @default(cuid())
   userId      String   @unique @map("user_id")
@@ -124,6 +164,8 @@ model Profile {
   @@map("profiles")
 }
 
+/// Server-side login session supporting multi-device tracking, idle/absolute expiry, and instant revocation.
+/// High-read table on authenticated requests; candidate for Redis/in-memory session caching at scale.
 model Session {
   id             String         @id @default(cuid())
   userId         String         @map("user_id")
@@ -143,6 +185,8 @@ model Session {
   @@map("sessions")
 }
 
+/// Rotating refresh tokens grouped by `family` for reuse-detection (if a revoked token is reused, revoke entire family).
+/// Stores SHA-256 `tokenHash` only (never raw tokens).
 model RefreshToken {
   id                  String   @id @default(cuid())
   userId              String   @map("user_id")
@@ -165,6 +209,7 @@ model RefreshToken {
   @@map("refresh_tokens")
 }
 
+/// Single-use, short-lived hashed tokens for self-service password reset flows.
 model PasswordResetToken {
   id        String   @id @default(cuid())
   userId    String   @map("user_id")
@@ -179,6 +224,7 @@ model PasswordResetToken {
   @@map("password_reset_tokens")
 }
 
+/// Represents a college, university, or training cohort tenant.
 model Organization {
   id          String               @id @default(cuid())
   name        String
@@ -193,6 +239,7 @@ model Organization {
   @@map("organizations")
 }
 
+/// Many-to-many join linking Users to Organizations with a scoped `OrganizationRole`.
 model OrganizationMember {
   id             String           @id @default(cuid())
   organizationId String           @map("organization_id")
@@ -209,6 +256,11 @@ model OrganizationMember {
   @@map("organization_members")
 }
 
+// ─────────────────────────────────────────────
+// 2. DSA Problem Bank, Judge0 & Submissions
+// ─────────────────────────────────────────────
+
+/// DSA syllabus category (e.g., Arrays, Trees, Dynamic Programming) ordered for roadmap display.
 model Topic {
   id          String         @id @default(cuid())
   name        String
@@ -224,6 +276,11 @@ model Topic {
   @@map("topics")
 }
 
+/// Canonical DSA coding problem stored in the Question Bank.
+/// - `boilerplate`: JSON map `{ python?: string, cpp?: string, java?: string, javascript?: string }`.
+/// - `functionContract`: Optional JSON `{ methodName, params: [{ name, type }], returnType }` used when `executionMode = FUNCTION`.
+/// - `comparatorType`: Output matching strategy (`EXACT`, `UNORDERED_TOKENS`, `FLOAT_TOLERANCE`).
+/// - `acceptanceRate`: Denormalized float updated asynchronously/on-submission for fast catalog sorting.
 model Problem {
   id             String           @id @default(cuid())
   slug           String           @unique
@@ -261,6 +318,7 @@ model Problem {
   @@map("problems")
 }
 
+/// Join table mapping Problems to Topics; `isPrimary` designates the main category badge.
 model ProblemTopic {
   problemId String  @map("problem_id")
   topicId   String  @map("topic_id")
@@ -273,6 +331,7 @@ model ProblemTopic {
   @@map("problem_topics")
 }
 
+/// Public input/output examples rendered inside the problem statement.
 model ProblemExample {
   id          String   @id @default(cuid())
   problemId   String   @map("problem_id")
@@ -287,6 +346,9 @@ model ProblemExample {
   @@map("problem_examples")
 }
 
+/// Practice-mode code submission evaluated via Judge0.
+/// High-write table: composite indexes support per-user history, per-problem AC analytics, and streak calculations.
+/// `judge0Tokens` tracks batch submission tokens for async polling/auditing.
 model Submission {
   id           String            @id @default(cuid())
   problemId    String            @map("problem_id")
@@ -316,6 +378,8 @@ model Submission {
   @@map("submissions")
 }
 
+/// Judge0 evaluation test cases (public samples for "Run Code" + hidden cases for final grading).
+/// Ordered by `orderIndex`; `isHidden = false` cases are safe to expose to students.
 model ProblemTestCase {
   id             String   @id @default(cuid())
   problemId      String   @map("problem_id")
@@ -333,6 +397,8 @@ model ProblemTestCase {
   @@map("problem_test_cases")
 }
 
+/// Verified reference solutions per language (1 per `(problemId, language)`), used for editorials
+/// and pre-upload validation against `ProblemTestCase`.
 model ProblemSolution {
   id              String   @id @default(cuid())
   problemId       String   @map("problem_id")
@@ -351,6 +417,12 @@ model ProblemSolution {
   @@map("problem_solutions")
 }
 
+// ─────────────────────────────────────────────
+// 3. Gamification (Append-Only XP Ledger & Badges)
+// ─────────────────────────────────────────────
+
+/// Immutable, idempotent XP ledger. Total user XP is derived via SUM(amount) (candidate for materialized cache/column at scale).
+/// `idempotencyKey` and `@@unique([userId, sourceType, sourceId, eventType])` prevent duplicate XP grants on retries.
 model XpTransaction {
   id             String   @id @default(cuid())
   userId         String   @map("user_id")
@@ -368,6 +440,7 @@ model XpTransaction {
   @@map("xp_transactions")
 }
 
+/// Catalog of unlockable achievement badges (e.g., streak milestones, problems solved).
 model BadgeDefinition {
   id                String      @id @default(cuid())
   slug              String      @unique
@@ -385,6 +458,7 @@ model BadgeDefinition {
   @@map("badge_definitions")
 }
 
+/// Awards a `BadgeDefinition` to a `User` exactly once (`@@unique([userId, badgeId])`).
 model UserBadge {
   id        String          @id @default(cuid())
   userId    String          @map("user_id")
@@ -398,6 +472,15 @@ model UserBadge {
   @@map("user_badges")
 }
 
+// ─────────────────────────────────────────────
+// 4. Proctored Assessments & Hybrid Tests (Coding + MCQ)
+// ─────────────────────────────────────────────
+
+/// Scheduled or on-demand proctored assessment supporting CODING, MCQ, or HYBRID formats.
+/// - `testType`: "CODING" | "MCQ" | "HYBRID".
+/// - `mcqQuestions`: JSON array of `{ id, prompt, options: string[], correctIndex: number, marks: number, explanation?: string, topic?: string }`.
+///   Note: `correctIndex` and `explanation` MUST be stripped by the API during active attempts and only returned after finalization.
+/// - `startTime` / `endTime`: Optional live availability window; null means immediately available once PUBLISHED.
 model Test {
   id              String                   @id @default(cuid())
   slug            String                   @unique
@@ -408,6 +491,8 @@ model Test {
   durationMinutes Int                      @default(90) @map("duration_minutes")
   passPercentage  Int                      @default(60) @map("pass_percentage")
   totalMarks      Int                      @default(100) @map("total_marks")
+  testType        String                   @default("CODING") @map("test_type")
+  mcqQuestions    Json                     @default("[]") @map("mcq_questions")
   status          ContentStatus            @default(DRAFT)
   startTime       DateTime?                @map("start_time")
   endTime         DateTime?                @map("end_time")
@@ -427,6 +512,8 @@ model Test {
   @@map("tests")
 }
 
+/// Ordered assignment of a Coding `Problem` to a `Test` with per-question `marks` weighting.
+/// `onDelete: Restrict` prevents deleting a problem that is referenced in historical test papers.
 model TestQuestionAssignment {
   id         String   @id @default(cuid())
   testId     String   @map("test_id")
@@ -442,6 +529,10 @@ model TestQuestionAssignment {
   @@map("test_question_assignments")
 }
 
+/// Single student's attempt at a `Test` (`@@unique([testId, userId])` enforces 1 active/completed attempt per test).
+/// - `expiresAt`: Server-authoritative deadline computed at start (`startedAt + durationMinutes`).
+/// - `mcqAnswers`: JSON map `{ [mcqId]: { selectedOptionIndex: number | null, isMarkedForReview?: boolean, timeSpentSeconds?: number } }`.
+/// - `score`, `percentage`, `passed`: Authoritatively computed server-side in `finalizeAttempt` (Coding + MCQ marks).
 model TestAttempt {
   id              String            @id @default(cuid())
   testId          String            @map("test_id")
@@ -461,6 +552,7 @@ model TestAttempt {
   fullscreenExitCount Int             @default(0) @map("fullscreen_exit_count")
   autoSubmitted       Boolean         @default(false) @map("auto_submitted")
   terminationReason   String?         @map("termination_reason")
+  mcqAnswers      Json              @default("{}") @map("mcq_answers")
   violations      TestViolation[]
   answers         TestAnswer[]
   createdAt       DateTime          @default(now()) @map("created_at")
@@ -476,6 +568,7 @@ enum TestViolationType {
   FULLSCREEN_EXIT
 }
 
+/// Append-only audit log of proctoring infractions recorded during an in-progress `TestAttempt`.
 model TestViolation {
   id         String            @id @default(cuid())
   attemptId  String            @map("attempt_id")
@@ -487,6 +580,8 @@ model TestViolation {
   @@map("test_violations")
 }
 
+/// Per-coding-question autosaved draft and final Judge0 evaluation within a `TestAttempt`.
+/// High-write table during live exams due to periodic autosave (`@@unique([attemptId, problemId])`).
 model TestAnswer {
   id                String             @id @default(cuid())
   attemptId         String             @map("attempt_id")
@@ -510,6 +605,11 @@ model TestAnswer {
   @@map("test_answers")
 }
 
+// ─────────────────────────────────────────────
+// 5. Student Notes
+// ─────────────────────────────────────────────
+
+/// Personal study notes authored by students, optionally linked to a coding problem (`linkedProblem` JSON).
 model Note {
   id            String    @id @default(cuid())
   userId        String    @map("user_id")
@@ -533,6 +633,7 @@ model Note {
 // DSA Hub Widget Management
 // ─────────────────────────────────────────────
 
+/// Calendar-scheduled "Problem of the Day" shown on the student DSA Hub (`@db.Date` ensures 1 per day).
 model DailyChallengeSchedule {
   id           String   @id @default(cuid())
   date         DateTime @unique @db.Date
@@ -548,6 +649,7 @@ model DailyChallengeSchedule {
   @@map("daily_challenge_schedules")
 }
 
+/// Admin-curated featured DSA problem list, optionally scoped per `Organization` for cohort-specific sheets.
 model CuratedPracticeProblem {
   id             String        @id @default(cuid())
   problemId      String        @map("problem_id")
@@ -564,9 +666,10 @@ model CuratedPracticeProblem {
 }
 
 // ─────────────────────────────────────────────
-// Development Track Management
+// 6. Development, System Design & Core CS Tracks
 // ─────────────────────────────────────────────
 
+/// Top-level engineering learning track (e.g., Full-Stack, Backend) containing modules and capstones.
 model DevTrack {
   id          String       @id @default(cuid())
   slug        String       @unique
@@ -734,6 +837,10 @@ model CoreQuestion {
   @@map("core_questions")
 }
 
+// ─────────────────────────────────────────────
+// 7. Notifications & Per-User Read Receipts
+// ─────────────────────────────────────────────
+
 enum NotificationCategory {
   ALL
   ASSIGNMENTS
@@ -753,6 +860,9 @@ enum NotificationTag {
   Community
 }
 
+/// Platform announcement or targeted alert.
+/// Fan-out-on-read design: broadcast notifications (`isBroadcast = true`, `userId = null`) store a single row
+/// here, while individual read state is tracked in `NotificationRead` (avoids N-row write amplification on broadcast).
 model Notification {
   id          String               @id @default(cuid())
   title       String
@@ -773,6 +883,7 @@ model Notification {
   @@map("notifications")
 }
 
+/// Per-user read receipt for `Notification` (`@@unique([notificationId, userId])`).
 model NotificationRead {
   id             String       @id @default(cuid())
   notificationId String       @map("notification_id")

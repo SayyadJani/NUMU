@@ -4,7 +4,12 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { testsService } from '@/services/tests.service';
-import type { AttemptQuestion, UserQuestionAnswer } from '@/types/tests';
+import type {
+  AttemptQuestion,
+  AttemptMcqQuestion,
+  McqAnswerState,
+  UserQuestionAnswer,
+} from '@/types/tests';
 import {
   Clock,
   Bookmark,
@@ -123,10 +128,16 @@ export default function TestAttemptInterfacePage() {
   const [initError, setInitError] = useState<string | null>(null);
   const [testMeta, setTestMeta] = useState<any>(null);
   const [questions, setQuestions] = useState<AttemptQuestion[]>([]);
+  const [mcqQuestions, setMcqQuestions] = useState<AttemptMcqQuestion[]>([]);
+  const [mcqAnswers, setMcqAnswers] = useState<Record<string, McqAnswerState>>({});
 
-  // Active question index
+  // Active question index (0..questions.length-1 are coding; questions.length.. are MCQ)
   const [currentIdx, setCurrentIdx] = useState(0);
-  const currentQuestion: AttemptQuestion | undefined = questions[currentIdx];
+  const totalItemsCount = questions.length + mcqQuestions.length;
+  const currentQuestion: AttemptQuestion | undefined =
+    currentIdx < questions.length ? questions[currentIdx] : undefined;
+  const currentMcq: AttemptMcqQuestion | undefined =
+    currentIdx >= questions.length ? mcqQuestions[currentIdx - questions.length] : undefined;
 
   // User responses state for all questions
   const [answers, setAnswers] = useState<Record<number, UserQuestionAnswer>>({});
@@ -210,7 +221,9 @@ export default function TestAttemptInterfacePage() {
         }
 
         setTestMeta(data.test);
-        setQuestions(data.questions);
+        setQuestions(data.questions || []);
+        setMcqQuestions(data.mcqQuestions || []);
+        setMcqAnswers(data.mcqAnswers || {});
         setTotalSecondsLeft(data.totalSecondsLeft ?? 5400);
         setTabSwitchCount(data.tabSwitchCount ?? 0);
         setMaxTabSwitches(data.test?.maxTabSwitches ?? 3);
@@ -247,7 +260,8 @@ export default function TestAttemptInterfacePage() {
         setAnswers(loadedAnswers);
         setMarkedQuestions(loadedMarked);
 
-        const restoredIdx = Math.min(Math.max(0, data.currentQuestion ?? 0), Math.max(0, data.questions.length - 1));
+        const totalItems = (data.questions?.length || 0) + (data.mcqQuestions?.length || 0);
+        const restoredIdx = Math.min(Math.max(0, data.currentQuestion ?? 0), Math.max(0, totalItems - 1));
         setCurrentIdx(restoredIdx);
       } catch (err: any) {
         if (isMounted) {
@@ -288,7 +302,15 @@ export default function TestAttemptInterfacePage() {
     setActiveCaseIdx(0);
   }, [currentIdx, language, currentQuestion]);
 
-  // ── 3. Debounced Autosave to Backend ──
+  // ── 3. Debounced Autosave to Backend (4.5s debounce to reduce write load on test_answers) ──
+  useEffect(() => {
+    return () => {
+      if (autosaveTimerRef.current) {
+        clearTimeout(autosaveTimerRef.current);
+      }
+    };
+  }, []);
+
   const triggerAutosave = useCallback(
     (newCode: string, lang: string, isMarked: boolean) => {
       if (!currentQuestion || isSubmitting) return;
@@ -310,7 +332,7 @@ export default function TestAttemptInterfacePage() {
         } catch {
           // silently handle autosave failures (retry next turn)
         }
-      }, 1200);
+      }, 4500);
     },
     [currentQuestion, currentIdx, testId, isSubmitting],
   );
@@ -333,6 +355,53 @@ export default function TestAttemptInterfacePage() {
         },
       }));
       triggerAutosave(updated, language, markedQuestions.has(currentQuestion.number));
+    }
+  };
+
+  const handleSelectMcqOption = async (mcqId: string, optionIdx: number | null) => {
+    const existingMarked = mcqAnswers[mcqId]?.isMarkedForReview ?? false;
+    setMcqAnswers((prev) => ({
+      ...prev,
+      [mcqId]: {
+        selectedOptionIndex: optionIdx,
+        isMarkedForReview: existingMarked,
+        timeSpentSeconds: timeSpentOnCurrentRef.current,
+      },
+    }));
+    try {
+      await testsService.autosaveAnswer(testId, {
+        mcqId,
+        selectedOptionIndex: optionIdx,
+        isMarkedForReview: existingMarked,
+        currentQuestionIndex: currentIdx,
+        timeSpentSeconds: timeSpentOnCurrentRef.current,
+      });
+    } catch {
+      // ignore transient autosave error
+    }
+  };
+
+  const handleToggleMcqReview = async (mcqId: string) => {
+    const prevState = mcqAnswers[mcqId];
+    const nextMarked = !(prevState?.isMarkedForReview ?? false);
+    setMcqAnswers((prev) => ({
+      ...prev,
+      [mcqId]: {
+        selectedOptionIndex: prevState?.selectedOptionIndex ?? null,
+        isMarkedForReview: nextMarked,
+        timeSpentSeconds: timeSpentOnCurrentRef.current,
+      },
+    }));
+    try {
+      await testsService.autosaveAnswer(testId, {
+        mcqId,
+        selectedOptionIndex: prevState?.selectedOptionIndex ?? null,
+        isMarkedForReview: nextMarked,
+        currentQuestionIndex: currentIdx,
+        timeSpentSeconds: timeSpentOnCurrentRef.current,
+      });
+    } catch {
+      // ignore transient autosave error
     }
   };
 
@@ -730,7 +799,7 @@ export default function TestAttemptInterfacePage() {
     );
   }
 
-  if (initError || !currentQuestion) {
+  if (initError || (!currentQuestion && !currentMcq)) {
     return (
       <div className="h-screen bg-[#f8fafc] flex flex-col items-center justify-center p-6 text-center">
         <AlertCircle className="w-12 h-12 text-rose-500 mb-4" />
@@ -746,15 +815,19 @@ export default function TestAttemptInterfacePage() {
     );
   }
 
-  const answeredCount = Object.values(answers).filter((a) => a.status === 'answered').length;
-  const markedCount = markedQuestions.size;
-  const unansweredCount = questions.length - answeredCount;
+  const codingAnsweredCount = Object.values(answers).filter((a) => a.status === 'answered').length;
+  const mcqAnsweredCount = Object.values(mcqAnswers).filter(
+    (a) => typeof a.selectedOptionIndex === 'number',
+  ).length;
+  const answeredCount = codingAnsweredCount + mcqAnsweredCount;
+  const mcqMarkedCount = Object.values(mcqAnswers).filter((a) => a.isMarkedForReview).length;
+  const markedCount = markedQuestions.size + mcqMarkedCount;
+  const unansweredCount = Math.max(0, totalItemsCount - answeredCount);
 
-  const currentCases = currentQuestion.testCases && currentQuestion.testCases.length > 0
-    ? currentQuestion.testCases
-    : [
-        { input: 'Sample Case', expectedOutput: 'Output' },
-      ];
+  const currentCases =
+    currentQuestion?.testCases && currentQuestion.testCases.length > 0
+      ? currentQuestion.testCases
+      : [{ input: 'Sample Case', expectedOutput: 'Output' }];
 
   const selectedCase = currentCases[activeCaseIdx] ?? currentCases[0]!;
 
@@ -779,7 +852,11 @@ export default function TestAttemptInterfacePage() {
               </span>
             </div>
             <div className="text-[10px] text-slate-400 hidden md:block">
-              {questions.length} Questions • {testMeta?.durationMinutes || 90} mins • {testMeta?.passPercentage || 60}% pass mark
+              {totalItemsCount} Questions
+              {questions.length > 0 && mcqQuestions.length > 0
+                ? ` (${questions.length} Coding + ${mcqQuestions.length} MCQ)`
+                : ''}{' '}
+              • {testMeta?.durationMinutes || 90} mins • {testMeta?.passPercentage || 60}% pass mark
             </div>
           </div>
         </div>
@@ -801,24 +878,30 @@ export default function TestAttemptInterfacePage() {
               className="flex items-center gap-2 px-2.5 py-1 rounded-lg hover:bg-white text-xs font-semibold text-slate-700 transition-all cursor-pointer"
             >
               <span className="font-bold text-slate-900">
-                Question {currentQuestion.number}
+                Question {currentIdx + 1}
               </span>
               <span className="text-slate-300">/</span>
               <span className="text-slate-500 font-normal">
-                {questions.length}
+                {totalItemsCount}
               </span>
 
-              <span
-                className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                  currentQuestion.difficulty === 'EASY' || currentQuestion.difficulty === 'Easy'
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                    : currentQuestion.difficulty === 'HARD' || currentQuestion.difficulty === 'Hard'
-                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                    : 'bg-amber-50 text-amber-700 border border-amber-200'
-                }`}
-              >
-                {currentQuestion.difficulty}
-              </span>
+              {currentMcq ? (
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  MCQ • {currentMcq.marks}m
+                </span>
+              ) : currentQuestion ? (
+                <span
+                  className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                    currentQuestion.difficulty === 'EASY' || currentQuestion.difficulty === 'Easy'
+                      ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                      : currentQuestion.difficulty === 'HARD' || currentQuestion.difficulty === 'Hard'
+                      ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                      : 'bg-amber-50 text-amber-700 border border-amber-200'
+                  }`}
+                >
+                  {currentQuestion.difficulty}
+                </span>
+              ) : null}
 
               {isNavCollapsed ? (
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
@@ -828,8 +911,8 @@ export default function TestAttemptInterfacePage() {
             </button>
 
             <button
-              disabled={currentIdx === questions.length - 1}
-              onClick={() => setCurrentIdx((p) => Math.min(questions.length - 1, p + 1))}
+              disabled={currentIdx >= totalItemsCount - 1}
+              onClick={() => setCurrentIdx((p) => Math.min(totalItemsCount - 1, p + 1))}
               className="p-1 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-white disabled:opacity-30 disabled:pointer-events-none transition-colors cursor-pointer"
               title="Next Question"
             >
@@ -889,9 +972,35 @@ export default function TestAttemptInterfacePage() {
                           setIsNavCollapsed(true);
                         }}
                         className={`h-9 rounded-lg text-xs flex items-center justify-center transition-all cursor-pointer shadow-2xs ${bgStyle}`}
-                        title={`Question ${q.number}: ${q.title} (${q.difficulty})`}
+                        title={`Coding Q${q.number}: ${q.title} (${q.difficulty})`}
                       >
                         Q{q.number} ({q.marks}m)
+                      </button>
+                    );
+                  })}
+                  {mcqQuestions.map((m, mIdx) => {
+                    const idx = questions.length + mIdx;
+                    const isCurrent = idx === currentIdx;
+                    const mcqAns = mcqAnswers[m.id];
+                    const isAns = typeof mcqAns?.selectedOptionIndex === 'number';
+                    const isMkd = Boolean(mcqAns?.isMarkedForReview);
+
+                    let bgStyle = 'bg-indigo-50/60 border border-indigo-200 text-indigo-800 hover:bg-indigo-100';
+                    if (isAns) bgStyle = 'bg-emerald-600 text-white font-bold border-emerald-600';
+                    if (isMkd) bgStyle = 'bg-amber-400 text-slate-950 font-bold border-amber-400';
+                    if (isCurrent) bgStyle += ' ring-2 ring-indigo-500 ring-offset-1 font-black';
+
+                    return (
+                      <button
+                        key={m.id}
+                        onClick={() => {
+                          setCurrentIdx(idx);
+                          setIsNavCollapsed(true);
+                        }}
+                        className={`h-9 rounded-lg text-xs flex items-center justify-center transition-all cursor-pointer shadow-2xs ${bgStyle}`}
+                        title={`MCQ #${mIdx + 1} (${m.marks} marks)`}
+                      >
+                        MCQ{mIdx + 1} ({m.marks}m)
                       </button>
                     );
                   })}
@@ -975,7 +1084,124 @@ export default function TestAttemptInterfacePage() {
           </button>
         </aside>
 
-        {/* ── 2-Column Split Interface ── */}
+        {/* ── 2-Column Split Interface (Coding) OR MCQ Workspace ── */}
+        {currentMcq ? (
+          <div className="flex-1 overflow-y-auto bg-slate-50/60 p-6 sm:p-10">
+            <div className="max-w-3xl mx-auto bg-white border border-slate-200 rounded-3xl shadow-sm p-6 sm:p-8 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div className="flex items-center gap-2.5">
+                  <span className="px-3 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-extrabold">
+                    MCQ #{currentIdx - questions.length + 1}
+                  </span>
+                  {currentMcq.topic && (
+                    <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-semibold">
+                      {currentMcq.topic}
+                    </span>
+                  )}
+                  <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                    {currentMcq.marks} Marks
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleToggleMcqReview(currentMcq.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors cursor-pointer ${
+                    mcqAnswers[currentMcq.id]?.isMarkedForReview
+                      ? 'bg-amber-50 border-amber-300 text-amber-800'
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {mcqAnswers[currentMcq.id]?.isMarkedForReview ? (
+                    <BookmarkCheck className="w-3.5 h-3.5 text-amber-600" />
+                  ) : (
+                    <Bookmark className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {mcqAnswers[currentMcq.id]?.isMarkedForReview ? 'Marked for Review' : 'Mark for Review'}
+                  </span>
+                </button>
+              </div>
+
+              <div className="text-base sm:text-lg font-semibold text-slate-900 leading-relaxed whitespace-pre-wrap">
+                {currentMcq.prompt}
+              </div>
+
+              <div className="space-y-3">
+                {currentMcq.options.map((opt, oIdx) => {
+                  const isSelected = mcqAnswers[currentMcq.id]?.selectedOptionIndex === oIdx;
+                  const letter = String.fromCharCode(65 + oIdx);
+                  return (
+                    <button
+                      key={oIdx}
+                      type="button"
+                      onClick={() => handleSelectMcqOption(currentMcq.id, oIdx)}
+                      className={`w-full text-left p-4 rounded-2xl border-2 transition-all flex items-center gap-3.5 cursor-pointer ${
+                        isSelected
+                          ? 'border-emerald-600 bg-emerald-50/70 shadow-xs'
+                          : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50/70'
+                      }`}
+                    >
+                      <span
+                        className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-extrabold shrink-0 transition-colors ${
+                          isSelected
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-100 text-slate-700 border border-slate-200'
+                        }`}
+                      >
+                        {letter}
+                      </span>
+                      <span className="text-sm font-medium text-slate-800 flex-1">{opt}</span>
+                      {isSelected && <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+                <button
+                  type="button"
+                  disabled={mcqAnswers[currentMcq.id]?.selectedOptionIndex === undefined || mcqAnswers[currentMcq.id]?.selectedOptionIndex === null}
+                  onClick={() => handleSelectMcqOption(currentMcq.id, null)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                >
+                  Clear Selection
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={currentIdx === 0}
+                    onClick={() => setCurrentIdx((p) => Math.max(0, p - 1))}
+                    className="inline-flex items-center gap-1 px-4 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+                  >
+                    <ChevronLeft className="w-4 h-4" />
+                    <span>Previous</span>
+                  </button>
+                  {currentIdx < totalItemsCount - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => setCurrentIdx((p) => Math.min(totalItemsCount - 1, p + 1))}
+                      className="inline-flex items-center gap-1 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <span>Save &amp; Next</span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowSubmitModal(true)}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold cursor-pointer"
+                    >
+                      <Send className="w-3.5 h-3.5" />
+                      <span>Finish Test</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : currentQuestion ? (
         <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
           {/* ── Left Column: Problem Statement ── */}
           <div
@@ -1091,28 +1317,38 @@ export default function TestAttemptInterfacePage() {
                         {currentQuestion.description}
                       </div>
 
-                      {/* Examples */}
+                      {/* Examples (LeetCode Style) */}
                       {currentQuestion.examples && currentQuestion.examples.length > 0 && (
-                        <div className="space-y-3 pt-2">
+                        <div className="space-y-4 pt-2">
                           {currentQuestion.examples.map((ex, i) => (
-                            <div key={i} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5 text-xs font-mono">
-                              <div className="font-bold text-slate-800 font-sans">
+                            <div key={i} className="space-y-2">
+                              <p className="text-xs sm:text-[13px] font-bold text-slate-800 dark:text-slate-200">
                                 Example {i + 1}:
-                              </div>
-                              <div>
-                                <span className="text-slate-400 select-none">Input: </span>
-                                <span className="text-slate-800">{ex.input}</span>
-                              </div>
-                              <div>
-                                <span className="text-slate-400 select-none">Output: </span>
-                                <span className="text-slate-800">{ex.output}</span>
-                              </div>
-                              {ex.explanation && (
-                                <div className="text-slate-500 font-sans text-[11px] pt-1 border-t border-slate-200/60">
-                                  <span className="font-semibold">Explanation: </span>
-                                  {ex.explanation}
-                                </div>
-                              )}
+                              </p>
+                              <pre className="p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap overflow-x-auto selection:bg-emerald-500/20">
+                                <strong className="text-slate-900 dark:text-slate-100 font-semibold select-none">
+                                  Input:{' '}
+                                </strong>
+                                <span>{ex.input}</span>
+                                {'\n'}
+                                <strong className="text-slate-900 dark:text-slate-100 font-semibold select-none">
+                                  Output:{' '}
+                                </strong>
+                                <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                                  {ex.output}
+                                </span>
+                                {ex.explanation && (
+                                  <>
+                                    {'\n'}
+                                    <strong className="text-slate-900 dark:text-slate-100 font-semibold select-none">
+                                      Explanation:{' '}
+                                    </strong>
+                                    <span className="font-sans text-slate-600 dark:text-slate-400 text-xs">
+                                      {ex.explanation}
+                                    </span>
+                                  </>
+                                )}
+                              </pre>
                             </div>
                           ))}
                         </div>
@@ -1465,8 +1701,8 @@ export default function TestAttemptInterfacePage() {
                     <span className="hidden sm:inline">Prev</span>
                   </button>
                   <button
-                    disabled={currentIdx === questions.length - 1}
-                    onClick={() => setCurrentIdx((prev) => Math.min(questions.length - 1, prev + 1))}
+                    disabled={currentIdx >= totalItemsCount - 1}
+                    onClick={() => setCurrentIdx((prev) => Math.min(totalItemsCount - 1, prev + 1))}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#20202a] hover:bg-[#2a2a38] text-xs font-medium disabled:opacity-30 disabled:pointer-events-none text-slate-300 border border-[#2d2d3a] transition-colors cursor-pointer"
                   >
                     <span className="hidden sm:inline">Next</span>
@@ -1499,6 +1735,7 @@ export default function TestAttemptInterfacePage() {
             </div>
           </div>
         </div>
+        ) : null}
       </div>
 
       {/* ── Submit Test Confirmation Modal ── */}

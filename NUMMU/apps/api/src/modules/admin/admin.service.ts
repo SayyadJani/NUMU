@@ -17,6 +17,7 @@ import {
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { ProblemsService } from '../problems/problems.service';
+import { SubmissionsService } from '../submissions/submissions.service';
 import { AdminScopeService } from './admin-scope.service';
 import { type AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 
@@ -74,6 +75,7 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly problemsService: ProblemsService,
+    private readonly submissionsService: SubmissionsService,
     private readonly scope: AdminScopeService,
   ) {}
 
@@ -173,6 +175,30 @@ export class AdminService {
       .trim()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
+  }
+
+  async verifyProblemSolution(payload: {
+    language: string;
+    code: string;
+    testCases: Array<{ input: string; expectedOutput: string }>;
+    problemSlug?: string;
+  }) {
+    if (!payload?.code || !payload.code.trim()) {
+      throw new BadRequestException('Reference solution code is required for verification');
+    }
+    if (!payload?.language || !SUPPORTED_LANGUAGES.has(payload.language.toLowerCase())) {
+      throw new BadRequestException(`Unsupported language "${payload?.language}"`);
+    }
+    if (!Array.isArray(payload.testCases) || payload.testCases.length === 0) {
+      throw new BadRequestException('At least one test case is required to verify solution');
+    }
+
+    return this.submissionsService.verifySolutionAgainstCases({
+      language: payload.language.toLowerCase(),
+      code: payload.code,
+      testCases: payload.testCases,
+      problemSlug: payload.problemSlug,
+    });
   }
 
   async validateBulkProblems(records: BulkProblemRecordInput[]) {

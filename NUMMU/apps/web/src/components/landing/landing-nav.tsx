@@ -10,15 +10,12 @@ import {
   FileCheck2,
   Laptop,
   Menu,
-  Moon,
   NotebookPen,
-  Sun,
   Trophy,
   X,
 } from 'lucide-react';
 import { Logo } from '@/components/ui/logo';
 import { useAuth } from '@/contexts/auth-context';
-import { useTheme } from '@/contexts/theme-context';
 
 type Href = React.ComponentProps<typeof Link>['href'];
 
@@ -92,7 +89,6 @@ const LINKS = [
 
 export function LandingNav() {
   const { isAuthenticated } = useAuth();
-  const { isDark, toggleTheme } = useTheme();
   const [floating, setFloating] = React.useState(false);
   const [menu, setMenu] = React.useState<string | null>(null);
   const [mobileOpen, setMobileOpen] = React.useState(false);
@@ -125,16 +121,16 @@ export function LandingNav() {
 
       <header
         onMouseLeave={() => setMenu(null)}
-        className={`fixed inset-x-0 z-50 mx-auto w-full bg-flx-surface transition-all duration-200 md:w-[88%] xl:w-fit rounded-b-xl md:rounded-b-2xl ${
+        className={`fixed inset-x-0 z-50 mx-auto w-full bg-flx-surface transition-all duration-200 md:w-[88%] xl:w-fit rounded-b-2xl md:rounded-b-3xl ${
           floating
             ? 'top-0 shadow-[0_10px_30px_rgba(8,44,28,0.16)] border-x border-b border-flx-border/80'
-            : `top-0 md:top-2.5 shadow-md ${menu ? 'md:rounded-b-none' : 'flx-nav-ear'}`
+            : 'top-0 md:top-2.5 shadow-md border-x border-b border-flx-border/70 flx-nav-ear'
         }`}
       >
         <nav className="flex items-center justify-between px-4 py-2.5 md:px-6 xl:gap-12" aria-label="Main navigation">
           <div className="flex items-center gap-6">
             <Link href="/" aria-label="NUMU home" className="shrink-0 flex items-center">
-              <Logo size="sm" />
+              <Logo size="sm" theme="light" />
             </Link>
 
             <ul className="hidden items-center gap-0.5 lg:flex">
@@ -167,15 +163,6 @@ export function LandingNav() {
           </div>
 
           <div className="hidden items-center gap-2 lg:flex">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="inline-flex size-9 cursor-pointer items-center justify-center rounded-full border border-flx-border text-flx-text transition-colors hover:bg-flx-muted"
-              title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-              aria-label="Toggle theme"
-            >
-              {isDark ? <Sun className="size-4 text-[#ffd449]" /> : <Moon className="size-4" />}
-            </button>
             <Link
               href={(isAuthenticated ? '/dashboard/dsa' : '/login') as Href}
               className="rounded-full border border-flx-border px-4 py-1.5 text-[0.84rem] font-semibold text-flx-text transition-colors hover:bg-flx-muted"
@@ -193,14 +180,6 @@ export function LandingNav() {
           <div className="flex items-center gap-2 lg:hidden">
             <button
               type="button"
-              onClick={toggleTheme}
-              className="inline-flex size-8 items-center justify-center rounded-full border border-flx-border text-flx-text"
-              aria-label="Toggle theme"
-            >
-              {isDark ? <Sun className="size-4 text-[#ffd449]" /> : <Moon className="size-4" />}
-            </button>
-            <button
-              type="button"
               onClick={() => setMobileOpen((v) => !v)}
               className="inline-flex items-center justify-center rounded-full bg-flx-accent p-2 text-[#082c1c]"
               aria-expanded={mobileOpen}
@@ -213,7 +192,7 @@ export function LandingNav() {
 
         {/* Desktop dropdown panel */}
         {menu && (
-          <div className="hidden border-t border-flx-border bg-flx-surface px-5 pb-4 pt-3.5 shadow-xl md:rounded-b-2xl lg:block">
+          <div className="hidden border-t border-flx-border bg-flx-surface px-6 pb-5 pt-3.5 shadow-xl rounded-b-2xl md:rounded-b-3xl overflow-hidden lg:block">
             <div className="grid grid-cols-2 gap-2">
               {MENUS.find((m) => m.label === menu)?.items.map((it) => {
                 const Icon = it.Icon;

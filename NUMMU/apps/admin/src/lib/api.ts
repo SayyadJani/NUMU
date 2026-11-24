@@ -79,6 +79,7 @@ async function tryRefreshSession(): Promise<boolean> {
         headers: {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
+          'X-Numu-App': 'admin',
         },
       });
       return res.ok;
@@ -117,6 +118,7 @@ async function request<T>(
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
+      'X-Numu-App': 'admin',
       ...(headers || {}),
     },
   });
@@ -255,6 +257,16 @@ export interface TestQuestionAssignmentItem {
   };
 }
 
+export interface McqQuestionItem {
+  id: string;
+  prompt: string;
+  options: string[];
+  correctIndex: number;
+  marks: number;
+  explanation?: string | undefined;
+  topic?: string | undefined;
+}
+
 export interface AdminTestItem {
   id: string;
   slug: string;
@@ -265,6 +277,10 @@ export interface AdminTestItem {
   durationMinutes: number;
   passPercentage: number;
   totalMarks: number;
+  testType?: 'CODING' | 'MCQ' | 'HYBRID' | undefined;
+  mcqQuestions?: McqQuestionItem[] | undefined;
+  mcqCount?: number | undefined;
+  codingCount?: number | undefined;
   status: ContentStatus;
   startTime?: string | null;
   endTime?: string | null;
@@ -330,6 +346,27 @@ export interface AdminBatchItem {
   trainers: { userId: string; name: string; email: string; orgRole: string }[];
 }
 
+export interface VerifySolutionResult {
+  passedAll: boolean;
+  verdict: string;
+  testsPassed: number;
+  totalTests: number;
+  runtimeMs: number | null;
+  memoryKb: number | null;
+  compileError: string | null;
+  stderr: string | null;
+  testCases: Array<{
+    index: number;
+    input: string;
+    expectedOutput: string;
+    userOutput: string | null;
+    status: string;
+    isMatch: boolean;
+    runtimeMs: number | null;
+    stderr: string | null;
+  }>;
+}
+
 export interface BulkValidationRowItem {
   index: number;
   title: string;
@@ -361,58 +398,311 @@ export interface StudentAnalyticsResponse {
     name: string | null;
     role: Role;
     isActive: boolean;
+    isEmailVerified?: boolean | undefined;
+    createdAt?: string | undefined;
+    lastActiveAt?: string | null | undefined;
+    daysSinceLastActive?: number | null | undefined;
+    overallLearningProgressPercentage?: number | undefined;
+    profile?: {
+      college?: string | null | undefined;
+      gradYear?: number | null | undefined;
+      headline?: string | null | undefined;
+      avatarUrl?: string | null | undefined;
+    } | null | undefined;
     totalXp: number;
-    batches: { id: string; name: string; slug: string; role: string }[];
+    batches: { id: string; name: string; slug: string; role: string; joinedAt?: string | undefined }[];
     badges: { slug: string; name: string; category: string; awardedAt: string }[];
   };
   learningProgress: {
     uniqueProblemsAttempted: number;
     uniqueProblemsSolved: number;
+    uniqueProblemsUnsolved?: number | undefined;
     totalPublishedProblems: number;
     completionPercentage: number;
     totalSubmissions: number;
+    rawSubmissionsIncludingPending?: number | undefined;
+    pendingSubmissions?: number | undefined;
     acceptedSubmissions: number;
+    incorrectSubmissions?: number | undefined;
     submissionSuccessRate: number;
+    accuracyPercentage?: number | undefined;
+    solveRatePercentage?: number | undefined;
+    solvedOnFirstAttempt?: number | undefined;
+    solvedAfterMultipleAttempts?: number | undefined;
+    attemptedButNeverSolved?: number | undefined;
+    questionsRevisited?: number | undefined;
+    averageAttemptsPerSolvedQuestion?: number | undefined;
+    lastActivityDate?: string | null | undefined;
+    lastQualifyingActivityDate?: string | null | undefined;
     averageRuntimeMs: number | null;
     difficultyBreakdown: {
-      EASY: { attempted: number; solved: number };
-      MEDIUM: { attempted: number; solved: number };
-      HARD: { attempted: number; solved: number };
+      EASY: {
+        available?: number | undefined;
+        attempted: number;
+        solved: number;
+        unsolved?: number | undefined;
+        totalAttempts?: number | undefined;
+        correctAttempts?: number | undefined;
+        accuracy?: number | undefined;
+        solveRate?: number | undefined;
+        completionPercentage?: number | undefined;
+      };
+      MEDIUM: {
+        available?: number | undefined;
+        attempted: number;
+        solved: number;
+        unsolved?: number | undefined;
+        totalAttempts?: number | undefined;
+        correctAttempts?: number | undefined;
+        accuracy?: number | undefined;
+        solveRate?: number | undefined;
+        completionPercentage?: number | undefined;
+      };
+      HARD: {
+        available?: number | undefined;
+        attempted: number;
+        solved: number;
+        unsolved?: number | undefined;
+        totalAttempts?: number | undefined;
+        correctAttempts?: number | undefined;
+        accuracy?: number | undefined;
+        solveRate?: number | undefined;
+        completionPercentage?: number | undefined;
+      };
     };
-    languageUsage: Record<string, { submissions: number; accepted: number }>;
+    languageUsage: Record<string, { submissions: number; accepted: number; accuracy?: number | undefined }>;
   };
-  topicBreakdown: {
+  questionLedger?: Array<{
+    problemId: string;
+    slug: string;
+    title: string;
+    difficulty: Difficulty;
+    problemStatus?: ContentStatus | undefined;
+    topics: { name: string; slug: string }[];
+    totalAttempts: number;
+    correctAttempts: number;
+    incorrectAttempts: number;
+    attemptsBeforeFirstSolve: number;
+    solved: boolean;
+    solvedOnFirstAttempt: boolean;
+    revisited: boolean;
+    status: 'SOLVED_FIRST_TRY' | 'SOLVED_MULTI_TRY' | 'UNSOLVED';
+    firstAttemptAt: string;
+    firstSolvedAt: string | null;
+    lastAttemptAt: string;
+    bestRuntimeMs: number | null;
+    bestMemoryKb: number | null;
+    lastVerdict: string;
+  }> | undefined;
+  topicBreakdown: Array<{
+    id?: string | undefined;
     name: string;
     slug: string;
+    track?: 'DSA' | 'CORE_CS' | 'SYSTEM_DESIGN' | 'DEVELOPMENT' | undefined;
+    parentSubject?: string | undefined;
+    totalAvailableQuestions?: number | undefined;
     problemsAttempted: number;
     problemsSolved: number;
+    remainingQuestions?: number | undefined;
     submissions: number;
     accepted: number;
     accuracy: number;
-  }[];
+    solveRate?: number | undefined;
+    completionPercentage?: number | undefined;
+    firstStartedAt?: string | null | undefined;
+    lastAttemptedAt?: string | null | undefined;
+    completedAt?: string | null | undefined;
+    status?: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED' | 'NEEDS_IMPROVEMENT' | undefined;
+  }>;
+  topicSummary?: {
+    totalTopics: number;
+    completedTopics: number;
+    inProgressTopics: number;
+    needsImprovementTopics: number;
+    notStartedTopics: number;
+    allTracksTotalTopics: number;
+    allTracksCompletedTopics: number;
+    allTracksInProgressTopics: number;
+    allTracksBreakdown: any[];
+  } | undefined;
   assessmentPerformance: {
+    totalAssigned?: number | undefined;
+    testsAttended?: number | undefined;
+    testsCompleted?: number | undefined;
+    testsMissed?: number | undefined;
+    testsIncomplete?: number | undefined;
+    testsNotStarted?: number | undefined;
+    testsCancelled?: number | undefined;
+    testsAwaitingEvaluation?: number | undefined;
+    attendancePercentage?: number | undefined;
+    completionPercentage?: number | undefined;
     totalAttempts: number;
     completedAttempts: number;
     passedAttempts: number;
     autoSubmittedCount: number;
+    averageScore?: number | null | undefined;
+    highestScore?: number | null | undefined;
+    lowestScore?: number | null | undefined;
     averagePercentage: number | null;
+    highestPercentage?: number | null | undefined;
+    lowestPercentage?: number | null | undefined;
     performanceTrend: string;
     attempts: any[];
   };
+  streaksAndActivity?: {
+    timezone: string;
+    tzOffsetMinutes: number;
+    currentStreak: number;
+    longestStreak: number;
+    totalActiveLearningDays: number;
+    totalAttemptDays: number;
+    totalInactiveDays: number;
+    daysSinceRegistration: number;
+    firstLearningActivityDate: string | null;
+    lastQualifyingActivityDate: string | null;
+    lastActiveAt: string | null;
+    dailyHeatmap: Array<{
+      date: string;
+      qualifyingActivities: number;
+      questionsSolved: number;
+      questionsAttempted: number;
+      totalSubmissions: number;
+      acceptedSubmissions: number;
+      testsCompleted: number;
+      topicsCompleted: number;
+      totalLearningActions: number;
+      level: 0 | 1 | 2 | 3 | 4;
+    }>;
+    weeklyProgress: Array<{
+      weekLabel: string;
+      startDate: string;
+      endDate: string;
+      questionsSolved: number;
+      questionsAttempted: number;
+      submissions: number;
+      accepted: number;
+      accuracy: number;
+      testsCompleted: number;
+      activeDays: number;
+    }>;
+    monthlyProgress: Array<{
+      monthKey: string;
+      monthLabel: string;
+      questionsSolved: number;
+      questionsAttempted: number;
+      submissions: number;
+      accepted: number;
+      accuracy: number;
+      testsCompleted: number;
+      activeDays: number;
+    }>;
+  } | undefined;
   insights: {
-    strongTopics: { name: string; slug: string; accuracy: number }[];
-    weakTopics: { name: string; slug: string; accuracy: number }[];
+    strongTopics: { name: string; slug: string; accuracy: number; problemsSolved?: number | undefined }[];
+    weakTopics: { name: string; slug: string; accuracy: number; problemsAttempted?: number | undefined }[];
+    untouchedTopics?: { id: string; name: string; slug: string; totalAvailable: number }[] | undefined;
     frequentlyFailedProblems: {
       problemId: string;
       title: string;
       slug: string;
       difficulty: Difficulty;
       failures: number;
+      totalAttempts?: number | undefined;
       solved: boolean;
     }[];
     performanceTrend: string;
+    recommendations?: Array<{
+      severity: 'HIGH' | 'MEDIUM' | 'INFO';
+      category: string;
+      title: string;
+      reason: string;
+    }> | undefined;
   };
+  activityEvents?: Array<{
+    eventId: string;
+    studentId: string;
+    eventType: string;
+    featureType: string;
+    entityId: string;
+    title: string;
+    detail: string;
+    timestamp: string;
+    isQualifying: boolean;
+    metadata: Record<string, unknown>;
+  }> | undefined;
   recentSubmissions: any[];
+}
+
+export interface AdminWideStudentAnalyticsResponse {
+  summary: {
+    totalStudents: number;
+    activeStudentsLast7Days: number;
+    inactiveStudentsOver7Days: number;
+    neverActiveStudents: number;
+    studentsWithMissedTests: number;
+    studentsWithIncompleteTests: number;
+    studentsWithDecliningPerformance: number;
+  };
+  leaderboards: {
+    mostActiveStudents: any[];
+    longestStreakStudents: any[];
+    mostSolvedStudents: any[];
+    highestAccuracyStudents: any[];
+  };
+  attentionAlerts: {
+    lowActivityStudents: any[];
+    studentsMissingAssessments: any[];
+    studentsWithIncompleteTests: any[];
+    studentsWithDecliningPerformance: any[];
+  };
+  topicWiseBatchCompletion: Array<{
+    topicId: string;
+    topicName: string;
+    topicSlug: string;
+    totalQuestions: number;
+    totalStudents: number;
+    studentsCompletedTopic: number;
+    studentsInProgressTopic: number;
+    studentsNotStartedTopic: number;
+    avgCompletionPercentage: number;
+  }>;
+  items: Array<{
+    studentId: string;
+    name: string;
+    username: string | null;
+    email: string;
+    isActive: boolean;
+    college: string | null;
+    gradYear: number | null;
+    batches: { id: string; name: string; slug: string }[];
+    questionsAttempted: number;
+    questionsSolved: number;
+    questionsUnsolved: number;
+    totalSubmissions: number;
+    acceptedSubmissions: number;
+    accuracy: number;
+    solveRate: number;
+    topicsCompleted: number;
+    topicsInProgress: number;
+    testsAssigned: number;
+    testsAttended: number;
+    testsCompleted: number;
+    testsMissed: number;
+    testsIncomplete: number;
+    avgTestScore: number | null;
+    currentStreak: number;
+    longestStreak: number;
+    totalActiveDays: number;
+    lastActiveAt: string | null;
+    activityStatus: 'ACTIVE' | 'INACTIVE_7D' | 'NEVER_ACTIVE';
+    decliningPerformance: boolean;
+  }>;
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
 }
 
 export function downloadCsv(
@@ -1243,6 +1533,18 @@ export const adminApi = {
       () => fallbackTopics,
     ),
 
+  // Verify Solution & Test Cases before saving to Question Bank
+  verifyProblemSolution: (payload: {
+    language: string;
+    code: string;
+    testCases: Array<{ input: string; expectedOutput: string }>;
+    problemSlug?: string | undefined;
+  }) =>
+    request<VerifySolutionResult>('/admin/problems/verify-solution', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // Bulk Question Validation & Import
   validateBulkProblems: (records: any[]) =>
     withFallback(
@@ -1634,6 +1936,56 @@ export const adminApi = {
       },
     ),
 
+  getAdminWideStudentsAnalytics: (params?: {
+    search?: string | undefined;
+    batchId?: string | undefined;
+    topicSlug?: string | undefined;
+    difficulty?: string | undefined;
+    assessmentId?: string | undefined;
+    activityStatus?: string | undefined;
+    startDate?: string | undefined;
+    endDate?: string | undefined;
+    sortBy?: string | undefined;
+    sortOrder?: 'asc' | 'desc' | undefined;
+    page?: number | undefined;
+    limit?: number | undefined;
+  }) =>
+    withFallback(
+      () => request<AdminWideStudentAnalyticsResponse>('/admin/analytics/students', { params }),
+      () => ({
+        summary: {
+          totalStudents: 3,
+          activeStudentsLast7Days: 3,
+          inactiveStudentsOver7Days: 0,
+          neverActiveStudents: 0,
+          studentsWithMissedTests: 0,
+          studentsWithIncompleteTests: 1,
+          studentsWithDecliningPerformance: 0,
+        },
+        leaderboards: {
+          mostActiveStudents: [],
+          longestStreakStudents: [],
+          mostSolvedStudents: [],
+          highestAccuracyStudents: [],
+        },
+        attentionAlerts: {
+          lowActivityStudents: [],
+          studentsMissingAssessments: [],
+          studentsWithIncompleteTests: [],
+          studentsWithDecliningPerformance: [],
+        },
+        topicWiseBatchCompletion: [],
+        items: [],
+        pagination: { page: 1, limit: 25, total: 0, totalPages: 1 },
+      }),
+    ),
+
+  getSystemAuditReport: () =>
+    withFallback(
+      () => request<any>('/admin/analytics/audit-report'),
+      () => ({ generatedAt: new Date().toISOString(), historicalDataPreserved: true, recordsDeleted: 0, report: [] }),
+    ),
+
   // ════════════════════════════════════════════════════════════════════════════
   // DSA Hub & Curation
   // ════════════════════════════════════════════════════════════════════════════
@@ -1752,7 +2104,22 @@ export const adminApi = {
   // Core CS Management
   // ════════════════════════════════════════════════════════════════════════════
   getCoreSubjects: () =>
-    request<any[]>('/admin/practice/core/subjects').catch(() => []),
+    request<any[]>('/admin/practice/core/subjects').catch(() => {
+      if (typeof window !== 'undefined') {
+        const cached = window.localStorage.getItem('numu_core_cs_subjects_v1');
+        if (cached) {
+          try {
+            return JSON.parse(cached);
+          } catch {
+            // ignore
+          }
+        }
+      }
+      return [];
+    }),
+
+  seedCoreCurriculum: () =>
+    request<any[]>('/admin/practice/core/seed', { method: 'POST' }),
 
   createCoreSubject: (data: any) =>
     request<any>('/admin/practice/core/subjects', { method: 'POST', body: JSON.stringify(data) }),

@@ -66,9 +66,10 @@ export type UserProfile = PublicUserProfile;
  */
 export type AuthResponse = {
   user: User;
-  accessToken?: string; // Kept optional for non-browser/CLI clients only; browser relies on HttpOnly cookies
-  tokenType?: 'Bearer';
-  expiresIn?: number; // in seconds
+  accessToken?: string | undefined;
+  refreshToken?: string | undefined;
+  tokenType?: 'Bearer' | undefined;
+  expiresIn?: number | undefined; // in seconds
 };
 
 /**

@@ -89,6 +89,7 @@ export class TestsService {
         }
       }
 
+      const mcqList = Array.isArray((t as any).mcqQuestions) ? ((t as any).mcqQuestions as any[]) : [];
       return {
         id: t.id,
         slug: t.slug,
@@ -98,7 +99,10 @@ export class TestsService {
         durationMinutes: t.durationMinutes,
         passPercentage: t.passPercentage,
         totalMarks: t.totalMarks,
-        totalQuestions: t.questions.length,
+        testType: (t as any).testType || (mcqList.length > 0 && t.questions.length > 0 ? 'HYBRID' : mcqList.length > 0 ? 'MCQ' : 'CODING'),
+        mcqCount: mcqList.length,
+        codingCount: t.questions.length,
+        totalQuestions: t.questions.length + mcqList.length,
         status: t.status,
         startTime: t.startTime,
         endTime: t.endTime,
@@ -182,6 +186,8 @@ export class TestsService {
       });
     });
 
+    const mcqList = Array.isArray((test as any).mcqQuestions) ? ((test as any).mcqQuestions as any[]) : [];
+
     return {
       id: test.id,
       slug: test.slug,
@@ -192,7 +198,10 @@ export class TestsService {
       durationMinutes: test.durationMinutes,
       passPercentage: test.passPercentage,
       totalMarks: test.totalMarks,
-      totalQuestions: test.questions.length,
+      testType: (test as any).testType || (mcqList.length > 0 && test.questions.length > 0 ? 'HYBRID' : mcqList.length > 0 ? 'MCQ' : 'CODING'),
+      mcqCount: mcqList.length,
+      codingCount: test.questions.length,
+      totalQuestions: test.questions.length + mcqList.length,
       startTime: test.startTime,
       endTime: test.endTime,
       topics: Array.from(topicsMap.entries()).map(([tSlug, name]) => ({ slug: tSlug, name })),
@@ -463,16 +472,31 @@ export class TestsService {
       }
     });
 
+    const rawMcqs = Array.isArray((test as any).mcqQuestions) ? ((test as any).mcqQuestions as any[]) : [];
+    const safeMcqQuestions = rawMcqs.map((m, idx) => ({
+      id: m.id || `mcq-${idx + 1}`,
+      number: test.questions.length + idx + 1,
+      questionType: 'MCQ' as const,
+      prompt: m.prompt,
+      options: Array.isArray(m.options) ? m.options : [],
+      marks: m.marks ?? 5,
+      topic: m.topic || 'General',
+    }));
+    const mcqAnswers = ((attempt as any).mcqAnswers as Record<string, any>) || {};
+
     return {
       attemptId: attempt.id,
       test: {
         id: test.id,
         slug: test.slug,
         title: test.title,
+        testType: (test as any).testType || (safeMcqQuestions.length > 0 && formattedQuestions.length > 0 ? 'HYBRID' : safeMcqQuestions.length > 0 ? 'MCQ' : 'CODING'),
         durationMinutes: test.durationMinutes,
         passPercentage: test.passPercentage,
         totalMarks: test.totalMarks,
-        totalQuestions: test.questions.length,
+        totalQuestions: formattedQuestions.length + safeMcqQuestions.length,
+        codingCount: formattedQuestions.length,
+        mcqCount: safeMcqQuestions.length,
         maxTabSwitches: test.maxTabSwitches ?? 3,
         requireFullscreen: test.requireFullscreen ?? true,
         disableCopyPaste: test.disableCopyPaste ?? true,
@@ -487,7 +511,9 @@ export class TestsService {
       autoSubmitted: attempt.autoSubmitted ?? false,
       terminationReason: attempt.terminationReason ?? null,
       questions: formattedQuestions,
+      mcqQuestions: safeMcqQuestions,
       answers: answersMap,
+      mcqAnswers,
     };
   }
 
@@ -584,10 +610,47 @@ export class TestsService {
   }
 
   /**
-   * Autosave student answer buffer (code, language, flags, current question index).
+   * Autosave student answer buffer (coding code/language OR MCQ selectedOptionIndex).
    */
   async autosaveAnswer(slug: string, userId: string, dto: AutosaveAnswerDto) {
     const attempt = await this.getValidActiveAttempt(slug, userId);
+
+    // 1. MCQ / Hybrid MCQ autosave branch
+    if (dto.mcqId) {
+      const existingMcqAnswers =
+        ((attempt as any).mcqAnswers as Record<string, any>) || {};
+      const nextMcqAnswers = {
+        ...existingMcqAnswers,
+        [dto.mcqId]: {
+          selectedIndex:
+            dto.selectedOptionIndex !== undefined ? dto.selectedOptionIndex : null,
+          isMarkedForReview: dto.isMarkedForReview ?? false,
+          timeSpentSeconds: dto.timeSpentSeconds ?? 0,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+
+      await this.prisma.testAttempt.update({
+        where: { id: attempt.id },
+        data: {
+          mcqAnswers: nextMcqAnswers,
+          ...(dto.currentQuestionIndex !== undefined && {
+            currentQuestion: dto.currentQuestionIndex,
+          }),
+        } as any,
+      });
+
+      return {
+        success: true,
+        savedAt: new Date().toISOString(),
+        mcqId: dto.mcqId,
+      };
+    }
+
+    // 2. Coding question autosave branch
+    if (!dto.problemSlug) {
+      throw new BadRequestException('Either problemSlug or mcqId is required');
+    }
 
     const problem = await this.prisma.problem.findUnique({
       where: { slug: dto.problemSlug },
@@ -606,8 +669,8 @@ export class TestsService {
         },
       },
       update: {
-        code: dto.code,
-        language: dto.language,
+        code: dto.code ?? '',
+        language: dto.language ?? 'python',
         isMarkedForReview: dto.isMarkedForReview ?? false,
         timeSpentSeconds: dto.timeSpentSeconds ?? 0,
         status: dto.isMarkedForReview ? 'marked' : 'unanswered',
@@ -615,8 +678,8 @@ export class TestsService {
       create: {
         attemptId: attempt.id,
         problemId: problem.id,
-        code: dto.code,
-        language: dto.language,
+        code: dto.code ?? '',
+        language: dto.language ?? 'python',
         isMarkedForReview: dto.isMarkedForReview ?? false,
         timeSpentSeconds: dto.timeSpentSeconds ?? 0,
         status: dto.isMarkedForReview ? 'marked' : 'unanswered',
@@ -789,7 +852,19 @@ export class TestsService {
       };
     }
 
-    const totalScore = attempt.answers.reduce((acc, ans) => acc + (ans.marksAwarded || 0), 0);
+    const codingScore = attempt.answers.reduce((acc, ans) => acc + (ans.marksAwarded || 0), 0);
+    const rawMcqs = Array.isArray((test as any).mcqQuestions) ? ((test as any).mcqQuestions as any[]) : [];
+    const mcqAnswers = ((attempt as any).mcqAnswers as Record<string, any>) || {};
+    const mcqScore = rawMcqs.reduce((acc, m, idx) => {
+      const mId = m.id || `mcq-${idx + 1}`;
+      const ans = mcqAnswers[mId];
+      if (ans && typeof ans.selectedIndex === 'number' && ans.selectedIndex === m.correctIndex) {
+        return acc + (Number(m.marks) || 5);
+      }
+      return acc;
+    }, 0);
+
+    const totalScore = codingScore + mcqScore;
     const percentage = Math.min(100, Math.round((totalScore / Math.max(1, test.totalMarks)) * 100));
     const passed = percentage >= test.passPercentage;
 
@@ -926,10 +1001,41 @@ export class TestsService {
       };
     });
 
-    const correctCount = questionResults.filter((q) => q.verdict === 'ACCEPTED').length;
+    const rawMcqs = Array.isArray((test as any).mcqQuestions) ? ((test as any).mcqQuestions as any[]) : [];
+    const mcqAnswers = ((attempt as any).mcqAnswers as Record<string, any>) || {};
+    const mcqResults = rawMcqs.map((m, idx) => {
+      const mId = m.id || `mcq-${idx + 1}`;
+      const ans = mcqAnswers[mId];
+      const selectedIndex =
+        ans && typeof ans.selectedIndex === 'number' ? ans.selectedIndex : null;
+      const isCorrect = selectedIndex !== null && selectedIndex === m.correctIndex;
+      const maxMarks = Number(m.marks) || 5;
+      return {
+        id: mId,
+        number: test.questions.length + idx + 1,
+        prompt: m.prompt,
+        options: Array.isArray(m.options) ? m.options : [],
+        selectedIndex,
+        correctIndex: m.correctIndex,
+        isCorrect,
+        maxMarks,
+        marksAwarded: isCorrect ? maxMarks : 0,
+        explanation: m.explanation || null,
+        topic: m.topic || 'General',
+        status: selectedIndex !== null ? 'ANSWERED' : 'UNATTEMPTED',
+      };
+    });
+
+    const codingCorrect = questionResults.filter((q) => q.verdict === 'ACCEPTED').length;
+    const mcqCorrect = mcqResults.filter((m) => m.isCorrect).length;
+    const correctCount = codingCorrect + mcqCorrect;
     const partialCount = questionResults.filter((q) => q.marksAwarded > 0 && q.verdict !== 'ACCEPTED').length;
-    const incorrectCount = questionResults.filter((q) => q.status === 'SUBMITTED' && q.marksAwarded === 0).length;
-    const unattemptedCount = questionResults.filter((q) => q.status === 'UNATTEMPTED').length;
+    const incorrectCount =
+      questionResults.filter((q) => q.status === 'SUBMITTED' && q.marksAwarded === 0).length +
+      mcqResults.filter((m) => m.selectedIndex !== null && !m.isCorrect).length;
+    const unattemptedCount =
+      questionResults.filter((q) => q.status === 'UNATTEMPTED').length +
+      mcqResults.filter((m) => m.selectedIndex === null).length;
 
     return {
       attemptId: attempt.id,
@@ -937,6 +1043,7 @@ export class TestsService {
         id: test.id,
         slug: test.slug,
         title: test.title,
+        testType: (test as any).testType || (mcqResults.length > 0 && questionResults.length > 0 ? 'HYBRID' : mcqResults.length > 0 ? 'MCQ' : 'CODING'),
         weekNumber: test.weekNumber,
         durationMinutes: test.durationMinutes,
         passPercentage: test.passPercentage,
@@ -957,13 +1064,16 @@ export class TestsService {
       autoSubmitted: attempt.autoSubmitted ?? false,
       terminationReason: attempt.terminationReason ?? null,
       stats: {
-        totalQuestions: test.questions.length,
+        totalQuestions: test.questions.length + mcqResults.length,
+        codingCount: test.questions.length,
+        mcqCount: mcqResults.length,
         correctCount,
         partialCount,
         incorrectCount,
         unattemptedCount,
       },
       questions: questionResults,
+      mcqResults,
     };
   }
 
@@ -1098,9 +1208,13 @@ export class TestsService {
     return tests.map((t) => {
       const completed = t.attempts.filter((a) => a.status === TestAttemptStatus.SUBMITTED);
       const passedCount = completed.filter((a) => a.passed).length;
+      const mcqList = Array.isArray((t as any).mcqQuestions) ? ((t as any).mcqQuestions as any[]) : [];
       return {
         ...t,
-        totalQuestions: t.questions.length,
+        testType: (t as any).testType || (mcqList.length > 0 && t.questions.length > 0 ? 'HYBRID' : mcqList.length > 0 ? 'MCQ' : 'CODING'),
+        mcqCount: mcqList.length,
+        codingCount: t.questions.length,
+        totalQuestions: t.questions.length + mcqList.length,
         totalAttempts: t.attempts.length,
         completedAttempts: completed.length,
         autoSubmittedCount: t.attempts.filter((a) => a.autoSubmitted).length,
@@ -1199,9 +1313,30 @@ export class TestsService {
     }
 
     const assignments = await this.resolveQuestionAssignments(dto, dto.totalMarks ?? 100);
+    const normalizedMcqs = Array.isArray(dto.mcqQuestions)
+      ? dto.mcqQuestions.map((m, idx) => ({
+          id: m.id || `mcq-${Date.now()}-${idx + 1}`,
+          prompt: m.prompt.trim(),
+          options: (m.options || []).map((o) => String(o).trim()),
+          correctIndex: Number(m.correctIndex) || 0,
+          marks: Number(m.marks) || 5,
+          explanation: m.explanation?.trim() || '',
+          topic: m.topic?.trim() || 'General',
+        }))
+      : [];
+
+    const resolvedTestType =
+      dto.testType ||
+      (normalizedMcqs.length > 0 && assignments.length > 0
+        ? 'HYBRID'
+        : normalizedMcqs.length > 0
+          ? 'MCQ'
+          : 'CODING');
+
+    const codingMarks = assignments.reduce((s, a) => s + a.marks, 0);
+    const mcqMarks = normalizedMcqs.reduce((s, m) => s + m.marks, 0);
     const computedMarks =
-      dto.totalMarks ??
-      (assignments.length > 0 ? assignments.reduce((s, a) => s + a.marks, 0) : 100);
+      dto.totalMarks ?? (codingMarks + mcqMarks > 0 ? codingMarks + mcqMarks : 100);
 
     const test = await this.prisma.$transaction(async (tx) => {
       const created = await tx.test.create({
@@ -1214,6 +1349,8 @@ export class TestsService {
           durationMinutes: dto.durationMinutes ?? 90,
           passPercentage: dto.passPercentage ?? 60,
           totalMarks: computedMarks,
+          testType: resolvedTestType,
+          mcqQuestions: normalizedMcqs,
           status: dto.status ?? ContentStatus.DRAFT,
           startTime: dto.startTime ? new Date(dto.startTime) : null,
           endTime: dto.endTime ? new Date(dto.endTime) : null,
@@ -1221,7 +1358,7 @@ export class TestsService {
           requireFullscreen: dto.requireFullscreen ?? true,
           disableCopyPaste: dto.disableCopyPaste ?? true,
           authorId: adminId,
-        },
+        } as any,
       });
 
       for (const item of assignments) {
@@ -1264,6 +1401,19 @@ export class TestsService {
         ? assignments.reduce((s, a) => s + a.marks, 0)
         : undefined);
 
+    const normalizedMcqs =
+      dto.mcqQuestions !== undefined
+        ? dto.mcqQuestions.map((m, idx) => ({
+            id: m.id || `mcq-${Date.now()}-${idx + 1}`,
+            prompt: m.prompt.trim(),
+            options: (m.options || []).map((o) => String(o).trim()),
+            correctIndex: Number(m.correctIndex) || 0,
+            marks: Number(m.marks) || 5,
+            explanation: m.explanation?.trim() || '',
+            topic: m.topic?.trim() || 'General',
+          }))
+        : undefined;
+
     await this.prisma.$transaction(async (tx) => {
       await tx.test.update({
         where: { id: testId },
@@ -1276,6 +1426,8 @@ export class TestsService {
           ...(dto.durationMinutes !== undefined && { durationMinutes: dto.durationMinutes }),
           ...(dto.passPercentage !== undefined && { passPercentage: dto.passPercentage }),
           ...(computedMarks !== undefined && { totalMarks: computedMarks }),
+          ...(dto.testType !== undefined && { testType: dto.testType }),
+          ...(normalizedMcqs !== undefined && { mcqQuestions: normalizedMcqs }),
           ...(dto.status !== undefined && { status: dto.status }),
           ...(dto.startTime !== undefined && {
             startTime: dto.startTime ? new Date(dto.startTime) : null,
@@ -1286,7 +1438,7 @@ export class TestsService {
           ...(dto.maxTabSwitches !== undefined && { maxTabSwitches: dto.maxTabSwitches }),
           ...(dto.requireFullscreen !== undefined && { requireFullscreen: dto.requireFullscreen }),
           ...(dto.disableCopyPaste !== undefined && { disableCopyPaste: dto.disableCopyPaste }),
-        },
+        } as any,
       });
 
       if (hasQuestionUpdate) {

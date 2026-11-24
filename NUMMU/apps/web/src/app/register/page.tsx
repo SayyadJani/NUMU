@@ -35,6 +35,15 @@ export default function RegisterPage() {
   const { register } = useAuth();
   const { success, error } = useToast();
 
+  React.useEffect(() => {
+    // Auth pages strictly enforce pure brand light theme
+    document.documentElement.classList.remove('dark');
+    document.documentElement.setAttribute('data-theme', 'light');
+    if (document.body) {
+      document.body.classList.remove('dark');
+    }
+  }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!agreeTerms) {
@@ -66,7 +75,7 @@ export default function RegisterPage() {
   };
 
   return (
-    <div className="h-screen max-h-screen w-full flex flex-col lg:flex-row bg-[#fbfcfd] text-slate-900 overflow-hidden relative select-none">
+    <div className="auth-root h-screen max-h-screen w-full flex flex-col lg:flex-row bg-[#fbfcfd] text-slate-900 overflow-hidden relative select-none">
       {/* ── Background: Continuous Paper Planes Flying Across Entire Page ── */}
       <PaperPlanes />
 

@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import './globals.css';
+import { AdminShell } from '@/components/layout/AdminShell';
 
 export const metadata: Metadata = {
   title: 'NUMU Admin Console | Assessment, Problem Bank & Student Governance',
@@ -14,7 +15,7 @@ export default function RootLayout({
   return (
     <html lang="en" className="h-full">
       <body className="min-h-full bg-slate-50 text-slate-900 antialiased font-sans">
-        {children}
+        <AdminShell>{children}</AdminShell>
       </body>
     </html>
   );

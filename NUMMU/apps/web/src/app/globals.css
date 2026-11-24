@@ -119,28 +119,6 @@ html.dark {
   --foreground: #f8fafc;
   --ring-track: #1e293b;
 
-  /* Landing & Brand tokens in Dark Mode */
-  --color-flx-primary: #111827;
-  --color-flx-secondary: #1e293b;
-  --color-flx-primary-hover: #1e293b;
-  --color-flx-accent: #10b981;
-  --color-flx-surface: #111827;
-  --color-flx-muted: #162032;
-  --color-flx-border: #1e293b;
-  --color-flx-warm: #162032;
-  --color-flx-warm-muted: #111827;
-  --color-flx-warm-sunken: #090d16;
-  --color-flx-warm-border: #1e293b;
-  --color-flx-text: #f8fafc;
-  --color-flx-text-muted: #94a3b8;
-  --color-flx-text-subtle: #64748b;
-  --color-flx-pastel-yellow: #292318;
-  --color-flx-pastel-lavender: #231b33;
-  --color-flx-pastel-green: #0d2e23;
-  --color-flx-pastel-blue: #14243b;
-  --color-flx-pastel-red: #33181e;
-  --color-flx-pastel-pearl: #142e2e;
-
   /* App-wide Slate tokens mapped to Obsidian-Slate Dark Hierarchy */
   --color-slate-50: #131b2e;
   --color-slate-100: #1e293b;
@@ -168,6 +146,99 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* ─── Enforce Pure Brand Light Theme for Landing & Auth Pages ─── */
+.landing-root,
+.landing-root *,
+.auth-root,
+.auth-root * {
+  color-scheme: light !important;
+}
+
+html.dark body:has(.landing-root),
+html.dark body:has(.auth-root) {
+  background-color: #ffffff !important;
+  color: #082c1c !important;
+}
+
+html.dark .landing-root .bg-white,
+html.dark .landing-root .bg-white\/95,
+html.dark .landing-root .bg-white\/90,
+html.dark .landing-root .bg-white\/80,
+html.dark .auth-root .bg-white,
+html.dark .auth-root .bg-white\/95,
+html.dark .auth-root .bg-white\/90,
+html.dark .auth-root .bg-white\/80 {
+  background-color: #ffffff !important;
+}
+
+html.dark .landing-root .bg-slate-50,
+html.dark .landing-root .bg-slate-50\/40,
+html.dark .landing-root .bg-slate-50\/60,
+html.dark .landing-root .bg-slate-50\/70,
+html.dark .landing-root .bg-slate-50\/80,
+html.dark .auth-root .bg-slate-50,
+html.dark .auth-root .bg-slate-50\/40,
+html.dark .auth-root .bg-slate-50\/60,
+html.dark .auth-root .bg-slate-50\/70,
+html.dark .auth-root .bg-slate-50\/80 {
+  background-color: #f3f6f4 !important;
+}
+
+html.dark .landing-root .bg-slate-100,
+html.dark .landing-root .bg-slate-100\/80,
+html.dark .auth-root .bg-slate-100,
+html.dark .auth-root .bg-slate-100\/80 {
+  background-color: #e7eeea !important;
+}
+
+html.dark .auth-root .bg-\[\#fbfcfd\] {
+  background-color: #fbfcfd !important;
+}
+
+html.dark .landing-root .border-slate-100,
+html.dark .landing-root .border-slate-200,
+html.dark .landing-root .border-slate-300,
+html.dark .auth-root .border-slate-100,
+html.dark .auth-root .border-slate-200,
+html.dark .auth-root .border-slate-300 {
+  border-color: #dce5df !important;
+}
+
+html.dark .landing-root .text-slate-900,
+html.dark .landing-root .text-slate-950,
+html.dark .auth-root .text-slate-900,
+html.dark .auth-root .text-slate-950 {
+  color: #082c1c !important;
+}
+
+html.dark .landing-root .text-slate-800,
+html.dark .auth-root .text-slate-800 {
+  color: #0d3523 !important;
+}
+
+html.dark .landing-root .text-slate-700,
+html.dark .auth-root .text-slate-700 {
+  color: #193e2e !important;
+}
+
+html.dark .landing-root .text-slate-600,
+html.dark .auth-root .text-slate-600 {
+  color: #3b5247 !important;
+}
+
+html.dark .landing-root .text-slate-500,
+html.dark .landing-root .text-slate-400,
+html.dark .auth-root .text-slate-500,
+html.dark .auth-root .text-slate-400 {
+  color: #5c7468 !important;
+}
+
+html.dark .auth-root input {
+  background-color: #ffffff !important;
+  color: #082c1c !important;
+  border-color: #dce5df !important;
 }
 
 /* ─── Global Dark Mode Theme Adaptation (Obsidian-Slate + Emerald) ─── */

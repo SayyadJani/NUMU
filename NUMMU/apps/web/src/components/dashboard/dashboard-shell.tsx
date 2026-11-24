@@ -21,16 +21,32 @@ export function DashboardShell({ children }: DashboardShellProps) {
   const pathname = usePathname();
 
   // Active problem-solving session: e.g. /dashboard/dsa/problems/two-sum
-  // Note: /dashboard/dsa/problems is the catalog list, which keeps the sidebar
   const isPracticeSession =
     pathname.startsWith('/dashboard/dsa/problems/') &&
     pathname !== '/dashboard/dsa/problems';
+
+  // Active Core CS tutorial session: e.g. /dashboard/core/dbms?q=c1
+  // Hides the global dashboard sidebar and locks the outer scrollbar
+  const isCoreTutorialSession =
+    pathname.startsWith('/dashboard/core/') &&
+    pathname !== '/dashboard/core';
 
   if (isPracticeSession) {
     return (
       <main className="w-full h-screen max-h-screen overflow-hidden bg-white">
         {children}
       </main>
+    );
+  }
+
+  if (isCoreTutorialSession) {
+    return (
+      <div className="h-screen max-h-screen overflow-hidden bg-[#f8fafc] flex flex-col no-scrollbar">
+        <DashboardHeader />
+        <div className="flex-1 min-h-0 pt-14 overflow-hidden">
+          {children}
+        </div>
+      </div>
     );
   }
 

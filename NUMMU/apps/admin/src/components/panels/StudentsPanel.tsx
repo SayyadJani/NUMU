@@ -5,74 +5,82 @@ import {
   UserPlus,
   Edit3,
   Trash2,
-  Eye,
   CheckCircle2,
   ShieldAlert,
   GraduationCap,
   Download,
   BarChart3,
   TrendingUp,
-  AlertTriangle,
+  ClipboardCheck,
 } from 'lucide-react';
-import { adminApi, downloadCsv, type AdminUser, type Role, type StudentAnalyticsResponse } from '@/lib/api';
+import {
+  adminApi,
+  downloadCsv,
+  type AdminUser,
+  type AdminBatchItem,
+  type TopicItem,
+  type StudentAnalyticsResponse,
+  type AdminWideStudentAnalyticsResponse,
+} from '@/lib/api';
 import {
   PageHeader,
   StatCard,
   FilterBar,
   DataTable,
-  Modal,
   ConfirmModal,
   Button,
-  FormField,
-  Input,
   Select,
-  Toggle,
   StatusBadge,
   type ColumnDef,
 } from '@/components/ui/primitives';
 import { CharacterAvatar } from '@/components/ui/brand';
+import { StudentAnalyticsProfileView } from './StudentAnalyticsProfileView';
+import { AdminWideAnalyticsTab } from './students/AdminWideAnalyticsTab';
+import { SystemAuditTab } from './students/SystemAuditTab';
+import { UserFormModal, emptyUserForm, type UserFormState } from './students/UserFormModal';
 
-interface UserFormState {
-  id?: string;
-  name: string;
-  email: string;
-  username: string;
-  password: string;
-  role: Role;
-  isActive: boolean;
-  college: string;
-  gradYear: string;
-}
+export function StudentsPanel({
+  onNotify,
+}: {
+  onNotify: (msg: string, type?: 'success' | 'error') => void;
+}) {
+  const [panelView, setPanelView] = useState<'directory' | 'analytics' | 'audit'>('directory');
 
-const emptyUserForm = (): UserFormState => ({
-  name: '',
-  email: '',
-  username: '',
-  password: '',
-  role: 'STUDENT',
-  isActive: true,
-  college: '',
-  gradYear: '2027',
-});
-
-export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'success' | 'error') => void }) {
+  // Directory State
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal] = useState(0);
 
-  // Filters
+  // Directory Filters
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [activeFilter, setActiveFilter] = useState('');
+
+  // Admin-Wide Analytics State & Filters
+  const [wideData, setWideData] = useState<AdminWideStudentAnalyticsResponse | null>(null);
+  const [loadingWide, setLoadingWide] = useState(false);
+  const [batchesList, setBatchesList] = useState<AdminBatchItem[]>([]);
+  const [topicsList, setTopicsList] = useState<TopicItem[]>([]);
+  const [wideSearch, setWideSearch] = useState('');
+  const [wideBatchId, setWideBatchId] = useState('');
+  const [wideTopicSlug, setWideTopicSlug] = useState('');
+  const [wideDifficulty, setWideDifficulty] = useState('');
+  const [wideActivityStatus, setWideActivityStatus] = useState('');
+  const [wideSortBy, setWideSortBy] = useState('solved');
+  const [widePage, setWidePage] = useState(1);
+
+  // System Audit Report State
+  const [auditReport, setAuditReport] = useState<any | null>(null);
+  const [loadingAudit, setLoadingAudit] = useState(false);
 
   // Create / Edit modal
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<UserFormState>(() => emptyUserForm());
   const [saving, setSaving] = useState(false);
 
-  // Student 360 Inspector & Analytics Modal
+  // Full-Page Student 360° Analytics View State
   const [inspectDetail, setInspectDetail] = useState<any | null>(null);
   const [studentAnalytics, setStudentAnalytics] = useState<StudentAnalyticsResponse | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -100,9 +108,63 @@ export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'su
     }
   }, [page, search, roleFilter, activeFilter, onNotify]);
 
+  const loadWideAnalytics = useCallback(async () => {
+    try {
+      setLoadingWide(true);
+      const [res, bList, tList] = await Promise.all([
+        adminApi.getAdminWideStudentsAnalytics({
+          search: wideSearch || undefined,
+          batchId: wideBatchId || undefined,
+          topicSlug: wideTopicSlug || undefined,
+          difficulty: wideDifficulty || undefined,
+          activityStatus: wideActivityStatus || undefined,
+          sortBy: wideSortBy,
+          sortOrder: 'desc',
+          page: widePage,
+          limit: 25,
+        }),
+        adminApi.listBatches().catch(() => []),
+        adminApi.listTopics().catch(() => []),
+      ]);
+      setWideData(res);
+      setBatchesList(bList);
+      setTopicsList(tList);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to load admin-wide student analytics', 'error');
+    } finally {
+      setLoadingWide(false);
+    }
+  }, [
+    wideSearch,
+    wideBatchId,
+    wideTopicSlug,
+    wideDifficulty,
+    wideActivityStatus,
+    wideSortBy,
+    widePage,
+    onNotify,
+  ]);
+
+  const loadAuditReport = useCallback(async () => {
+    try {
+      setLoadingAudit(true);
+      const res = await adminApi.getSystemAuditReport();
+      setAuditReport(res);
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to load audit report', 'error');
+    } finally {
+      setLoadingAudit(false);
+    }
+  }, [onNotify]);
+
   useEffect(() => {
     void loadUsers();
   }, [loadUsers]);
+
+  useEffect(() => {
+    if (panelView === 'analytics') void loadWideAnalytics();
+    else if (panelView === 'audit') void loadAuditReport();
+  }, [panelView, loadWideAnalytics, loadAuditReport]);
 
   const openCreateModal = () => {
     setForm(emptyUserForm());
@@ -124,25 +186,77 @@ export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'su
     setModalOpen(true);
   };
 
-  const openInspector = async (u: AdminUser) => {
+  const openInspectorById = async (studentId: string, displayStub?: Partial<AdminUser>) => {
     try {
       setLoadingDetail(true);
-      setInspectDetail({ ...u, testAttempts: [], submissions: [] });
+      setInspectDetail({
+        id: studentId,
+        name: displayStub?.name || '',
+        email: displayStub?.email || '',
+        testAttempts: [],
+        submissions: [],
+      });
       setStudentAnalytics(null);
       const [detail, analytics] = await Promise.all([
-        adminApi.getUser(u.id),
-        adminApi.getStudentAnalytics(u.id).catch(() => null),
+        adminApi.getUser(studentId).catch(() => displayStub || { id: studentId }),
+        adminApi.getStudentAnalytics(studentId),
       ]);
       setInspectDetail(detail);
       setStudentAnalytics(analytics);
     } catch (err: any) {
-      onNotify(err.message || 'Failed to load student details', 'error');
+      onNotify(err.message || 'Failed to load student 360° analytics', 'error');
     } finally {
       setLoadingDetail(false);
     }
   };
 
+  const handleReassignAttempt = async (testId: string, attemptId: string) => {
+    try {
+      const res = await adminApi.reassignTestAttempt(testId, attemptId);
+      onNotify(res.message || 'Assessment unlocked for student');
+      if (inspectDetail?.id) {
+        await openInspectorById(inspectDetail.id, inspectDetail);
+      }
+    } catch (err: any) {
+      onNotify(err.message || 'Failed to reassign attempt', 'error');
+    }
+  };
+
   const handleExportStudentsCsv = () => {
+    if (panelView === 'analytics' && wideData) {
+      downloadCsv(
+        'numu-student-tracking-analytics.csv',
+        wideData.items.map((r) => ({
+          studentId: r.studentId,
+          name: r.name,
+          email: r.email,
+          username: r.username || '',
+          college: r.college || '',
+          batches: r.batches.map((b) => b.name).join('; '),
+          questionsAttempted: r.questionsAttempted,
+          questionsSolved: r.questionsSolved,
+          questionsUnsolved: r.questionsUnsolved,
+          totalSubmissions: r.totalSubmissions,
+          accuracyPercent: r.accuracy,
+          solveRatePercent: r.solveRate,
+          topicsCompleted: r.topicsCompleted,
+          topicsInProgress: r.topicsInProgress,
+          testsAssigned: r.testsAssigned,
+          testsAttended: r.testsAttended,
+          testsCompleted: r.testsCompleted,
+          testsMissed: r.testsMissed,
+          testsIncomplete: r.testsIncomplete,
+          avgTestScorePercent: r.avgTestScore ?? '',
+          currentStreakDays: r.currentStreak,
+          longestStreakDays: r.longestStreak,
+          totalActiveDays: r.totalActiveDays,
+          activityStatus: r.activityStatus,
+          lastActiveAt: r.lastActiveAt || '',
+        })),
+      );
+      return;
+    }
+
     downloadCsv(
       'numu-students-directory.csv',
       users.map((u) => ({
@@ -199,9 +313,7 @@ export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'su
   const handleQuickToggleActive = async (u: AdminUser) => {
     try {
       await adminApi.updateUser(u.id, { isActive: !u.isActive });
-      onNotify(
-        `${u.name || u.email} ${!u.isActive ? 'activated' : 'suspended'}`,
-      );
+      onNotify(`${u.name || u.email} ${!u.isActive ? 'activated' : 'suspended'}`);
       await loadUsers();
     } catch (err: any) {
       onNotify(err.message || 'Failed to update status', 'error');
@@ -213,7 +325,7 @@ export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'su
     try {
       setSaving(true);
       await adminApi.deleteUser(deleteTarget.id);
-      onNotify(`User "${deleteTarget.email}" deleted`);
+      onNotify(`User "${deleteTarget.email}" deactivated/deleted`);
       setDeleteTarget(null);
       await loadUsers();
     } catch (err: any) {
@@ -305,7 +417,12 @@ export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'su
       className: 'text-right',
       render: (row) => (
         <div className="inline-flex items-center gap-1.5">
-          <Button variant="secondary" size="sm" icon={BarChart3} onClick={() => openInspector(row)}>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon={BarChart3}
+            onClick={() => openInspectorById(row.id, row)}
+          >
             360° Analytics
           </Button>
           <Button variant="secondary" size="sm" icon={Edit3} onClick={() => openEditModal(row)}>
@@ -323,6 +440,24 @@ export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'su
     },
   ];
 
+  if (inspectDetail) {
+    return (
+      <StudentAnalyticsProfileView
+        onBack={() => {
+          setInspectDetail(null);
+          setStudentAnalytics(null);
+        }}
+        onRefresh={() => {
+          if (inspectDetail?.id) void openInspectorById(inspectDetail.id, inspectDetail);
+        }}
+        loading={loadingDetail}
+        inspectDetail={inspectDetail}
+        analytics={studentAnalytics}
+        onReassignAttempt={handleReassignAttempt}
+      />
+    );
+  }
+
   const studentCount = users.filter((u) => u.role === 'STUDENT').length;
   const activeCount = users.filter((u) => u.isActive).length;
   const staffCount = users.filter((u) => u.role !== 'STUDENT').length;
@@ -330,10 +465,10 @@ export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'su
   return (
     <div className="space-y-5">
       <PageHeader
-        badge="Directory & 360° Mastery"
+        badge="Student Tracking, Activity & Performance Analytics"
         icon={GraduationCap}
-        title="Students & Users Management"
-        subtitle="Enroll students, manage college cohorts, assign trainer/admin roles, suspend accounts, and inspect student-wise DSA & test analytics"
+        title="Students, Activity Tracking & 360° Mastery Analytics"
+        subtitle="Inspect every student's solved/attempted questions, topic completion across all tracks, test attendance & missed assessments, daily streaks, and cohort leaderboards"
         actions={
           <>
             <Button variant="secondary" icon={Download} onClick={handleExportStudentsCsv}>
@@ -346,521 +481,194 @@ export function StudentsPanel({ onNotify }: { onNotify: (msg: string, type?: 'su
         }
       />
 
-      {/* Directory KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Total Directory Users"
-          value={total || users.length}
-          sublabel="Registered platform accounts"
-          icon={GraduationCap}
-          tone="emerald"
-        />
-        <StatCard
-          label="Enrolled Students"
-          value={studentCount}
-          sublabel="Active learners in cohorts"
-          icon={TrendingUp}
-          tone="blue"
-        />
-        <StatCard
-          label="Active Accounts"
-          value={activeCount}
-          sublabel="Verified & enabled"
-          icon={CheckCircle2}
-          tone="purple"
-        />
-        <StatCard
-          label="Trainers & Staff"
-          value={staffCount}
-          sublabel="Authorized console operators"
-          icon={ShieldAlert}
-          tone="amber"
-        />
-      </div>
-
-      {/* Quick Role Filter Pills */}
-      <div className="flex flex-wrap items-center gap-1.5">
+      {/* Mode Switcher */}
+      <div className="flex flex-wrap items-center gap-2 bg-white p-1.5 rounded-2xl border border-slate-200/90 shadow-2xs">
         {[
-          { id: '', label: 'All Accounts' },
-          { id: 'STUDENT', label: 'Students' },
-          { id: 'TRAINER', label: 'Trainers' },
-          { id: 'COLLEGE_ADMIN', label: 'College Admins' },
-          { id: 'PLATFORM_ADMIN', label: 'Platform Admins' },
-        ].map((pill) => {
-          const active = roleFilter === pill.id;
+          { id: 'directory', label: '1. Student Directory & Account Management', icon: GraduationCap },
+          { id: 'analytics', label: '2. Admin-Wide Student Tracking, Leaderboards & Alerts', icon: BarChart3 },
+          { id: 'audit', label: '3. Tracking Architecture & Data Integrity Audit', icon: ClipboardCheck },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = panelView === tab.id;
           return (
             <button
-              key={pill.id || 'all'}
+              key={tab.id}
               type="button"
-              onClick={() => {
-                setRoleFilter(pill.id);
-                setPage(1);
-              }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
-                active
-                  ? 'bg-[#0b5c39] text-white border-[#0b5c39] shadow-2xs'
-                  : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
+              onClick={() => setPanelView(tab.id as any)}
+              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-extrabold transition-all cursor-pointer ${
+                active ? 'bg-[#0b5c39] text-white shadow-2xs' : 'text-slate-600 hover:bg-slate-100'
               }`}
             >
-              {pill.label}
+              <Icon className="w-4 h-4" />
+              <span>{tab.label}</span>
             </button>
           );
         })}
       </div>
 
-      <FilterBar
-        search={search}
-        onSearchChange={(val) => {
-          setSearch(val);
-          setPage(1);
-        }}
-        searchPlaceholder="Search by name, email, @username, or college..."
-        onRefresh={loadUsers}
-      >
-        <Select
-          value={roleFilter}
-          onChange={(e) => {
-            setRoleFilter(e.target.value);
-            setPage(1);
-          }}
-          className="w-40"
-        >
-          <option value="">All Roles</option>
-          <option value="STUDENT">Student</option>
-          <option value="TRAINER">Trainer</option>
-          <option value="COLLEGE_ADMIN">College Admin</option>
-          <option value="PLATFORM_ADMIN">Platform Admin</option>
-        </Select>
+      {panelView === 'directory' && (
+        <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              label="Total Directory Users"
+              value={total || users.length}
+              sublabel="Registered platform accounts"
+              icon={GraduationCap}
+              tone="emerald"
+            />
+            <StatCard
+              label="Enrolled Students"
+              value={studentCount}
+              sublabel="Active learners in cohorts"
+              icon={TrendingUp}
+              tone="blue"
+            />
+            <StatCard
+              label="Active Accounts"
+              value={activeCount}
+              sublabel="Verified & enabled"
+              icon={CheckCircle2}
+              tone="purple"
+            />
+            <StatCard
+              label="Trainers & Staff"
+              value={staffCount}
+              sublabel="Authorized console operators"
+              icon={ShieldAlert}
+              tone="amber"
+            />
+          </div>
 
-        <Select
-          value={activeFilter}
-          onChange={(e) => {
-            setActiveFilter(e.target.value);
-            setPage(1);
-          }}
-          className="w-36"
-        >
-          <option value="">All Statuses</option>
-          <option value="true">Active</option>
-          <option value="false">Suspended</option>
-        </Select>
-      </FilterBar>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: '', label: 'All Accounts' },
+              { id: 'STUDENT', label: 'Students' },
+              { id: 'TRAINER', label: 'Trainers' },
+              { id: 'COLLEGE_ADMIN', label: 'College Admins' },
+              { id: 'PLATFORM_ADMIN', label: 'Platform Admins' },
+            ].map((pill) => (
+              <button
+                key={pill.id || 'all'}
+                type="button"
+                onClick={() => {
+                  setRoleFilter(pill.id);
+                  setPage(1);
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${
+                  roleFilter === pill.id
+                    ? 'bg-[#0b5c39] text-white border-[#0b5c39] shadow-2xs'
+                    : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
+          </div>
 
-      <DataTable
-        columns={columns}
-        rows={users}
-        rowKey={(r) => r.id}
-        loading={loading}
-        emptyMessage="No users found matching your filters."
-        page={page}
-        totalPages={totalPages}
-        total={total}
-        onPageChange={setPage}
-      />
+          <FilterBar
+            search={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Search by name, email, @username, or college..."
+            onRefresh={loadUsers}
+          >
+            <Select
+              value={roleFilter}
+              onChange={(e) => {
+                setRoleFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-40"
+            >
+              <option value="">All Roles</option>
+              <option value="STUDENT">Student</option>
+              <option value="TRAINER">Trainer</option>
+              <option value="COLLEGE_ADMIN">College Admin</option>
+              <option value="PLATFORM_ADMIN">Platform Admin</option>
+            </Select>
 
-      {/* ── Create / Edit Student Modal ── */}
-      <Modal
+            <Select
+              value={activeFilter}
+              onChange={(e) => {
+                setActiveFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-36"
+            >
+              <option value="">All Statuses</option>
+              <option value="true">Active</option>
+              <option value="false">Suspended</option>
+            </Select>
+          </FilterBar>
+
+          <DataTable
+            columns={columns}
+            rows={users}
+            rowKey={(r) => r.id}
+            loading={loading}
+            emptyMessage="No users found matching your filters."
+            page={page}
+            totalPages={totalPages}
+            total={total}
+            onPageChange={setPage}
+          />
+        </>
+      )}
+
+      {panelView === 'analytics' && (
+        <AdminWideAnalyticsTab
+          wideData={wideData}
+          loadingWide={loadingWide}
+          batchesList={batchesList}
+          topicsList={topicsList}
+          wideSearch={wideSearch}
+          setWideSearch={setWideSearch}
+          wideBatchId={wideBatchId}
+          setWideBatchId={setWideBatchId}
+          wideTopicSlug={wideTopicSlug}
+          setWideTopicSlug={setWideTopicSlug}
+          wideDifficulty={wideDifficulty}
+          setWideDifficulty={setWideDifficulty}
+          wideActivityStatus={wideActivityStatus}
+          setWideActivityStatus={setWideActivityStatus}
+          wideSortBy={wideSortBy}
+          setWideSortBy={setWideSortBy}
+          setWidePage={setWidePage}
+          onRefresh={loadWideAnalytics}
+          onInspectStudent={openInspectorById}
+        />
+      )}
+
+      {panelView === 'audit' && (
+        <SystemAuditTab
+          auditReport={auditReport}
+          loadingAudit={loadingAudit}
+          onRefresh={loadAuditReport}
+        />
+      )}
+
+      <UserFormModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        title={form.id ? `Edit User: ${form.name || form.email}` : 'Enroll New Student / Staff User'}
-        subtitle="Manage credentials, platform role, college affiliation, and account access"
-        maxWidth="max-w-xl"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setModalOpen(false)}>
-              Cancel
-            </Button>
-            <Button icon={CheckCircle2} loading={saving} onClick={handleSaveUser}>
-              {form.id ? 'Save Changes' : 'Create Account'}
-            </Button>
-          </>
-        }
-      >
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FormField label="Full Name" required>
-              <Input
-                value={form.name}
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-                placeholder="Aarav Sharma"
-              />
-            </FormField>
-
-            <FormField label="Username Handle">
-              <Input
-                value={form.username}
-                onChange={(e) => setForm({ ...form, username: e.target.value })}
-                placeholder="aaravsharma"
-              />
-            </FormField>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <FormField label="Email Address" required>
-              <Input
-                type="email"
-                value={form.email}
-                onChange={(e) => setForm({ ...form, email: e.target.value })}
-                placeholder="student@college.edu"
-              />
-            </FormField>
-
-            <FormField
-              label={form.id ? 'Reset Password' : 'Password'}
-              hint={form.id ? 'Leave blank to keep current' : 'Default: Student@123'}
-            >
-              <Input
-                type="password"
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder="••••••••"
-              />
-            </FormField>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <FormField label="Platform Role">
-              <Select
-                value={form.role}
-                onChange={(e) => setForm({ ...form, role: e.target.value as Role })}
-              >
-                <option value="STUDENT">STUDENT</option>
-                <option value="TRAINER">TRAINER</option>
-                <option value="COLLEGE_ADMIN">COLLEGE_ADMIN</option>
-                <option value="PLATFORM_ADMIN">PLATFORM_ADMIN</option>
-              </Select>
-            </FormField>
-
-            <FormField label="College / Institution">
-              <Input
-                value={form.college}
-                onChange={(e) => setForm({ ...form, college: e.target.value })}
-                placeholder="IIT Hyderabad"
-              />
-            </FormField>
-
-            <FormField label="Graduation Year">
-              <Input
-                type="number"
-                value={form.gradYear}
-                onChange={(e) => setForm({ ...form, gradYear: e.target.value })}
-                placeholder="2027"
-              />
-            </FormField>
-          </div>
-
-          <Toggle
-            checked={form.isActive}
-            onChange={(val) => setForm({ ...form, isActive: val })}
-            label="Account Active"
-            description="Suspended users cannot sign in or attempt assessments."
-          />
-        </div>
-      </Modal>
-
-      {/* ── Student 360° Analytics & Proctoring Inspector Modal ── */}
-      <Modal
-        open={Boolean(inspectDetail)}
-        onClose={() => {
-          setInspectDetail(null);
-          setStudentAnalytics(null);
-        }}
-        title={`Student 360° Analytics & Proctoring Record: ${inspectDetail?.name || inspectDetail?.email || ''}`}
-        subtitle={`${inspectDetail?.email || ''} • ${inspectDetail?.profile?.college || 'No college set'} ${
-          studentAnalytics?.student.batches?.length
-            ? `• Batches: ${studentAnalytics.student.batches.map((b) => b.name).join(', ')}`
-            : ''
-        }`}
-        maxWidth="max-w-5xl"
-      >
-        {loadingDetail ? (
-          <div className="py-12 text-center text-xs text-slate-400">
-            Computing student-wise DSA, topic, and proctoring analytics...
-          </div>
-        ) : (
-          <div className="space-y-5">
-            {/* Student-Wise Summary Metrics */}
-            {studentAnalytics && (
-              <>
-                <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
-                  <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                    <div className="text-[10px] font-bold uppercase text-emerald-700">Unique Solved</div>
-                    <div className="text-lg font-extrabold text-emerald-900">
-                      {studentAnalytics.learningProgress.uniqueProblemsSolved} /{' '}
-                      {studentAnalytics.learningProgress.uniqueProblemsAttempted}
-                    </div>
-                    <div className="text-[10px] text-emerald-700">
-                      {studentAnalytics.learningProgress.completionPercentage}% of bank
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                    <div className="text-[10px] font-bold uppercase text-slate-400">Total Submissions</div>
-                    <div className="text-lg font-extrabold text-slate-900">
-                      {studentAnalytics.learningProgress.totalSubmissions}
-                    </div>
-                    <div className="text-[10px] text-slate-500">
-                      {studentAnalytics.learningProgress.submissionSuccessRate}% AC rate
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-blue-50/70 border border-blue-200">
-                    <div className="text-[10px] font-bold uppercase text-blue-700">Easy / Med / Hard</div>
-                    <div className="text-sm font-extrabold text-blue-950 mt-1">
-                      <span className="text-emerald-700">
-                        {studentAnalytics.learningProgress.difficultyBreakdown.EASY.solved}E
-                      </span>{' '}
-                      •{' '}
-                      <span className="text-amber-700">
-                        {studentAnalytics.learningProgress.difficultyBreakdown.MEDIUM.solved}M
-                      </span>{' '}
-                      •{' '}
-                      <span className="text-rose-700">
-                        {studentAnalytics.learningProgress.difficultyBreakdown.HARD.solved}H
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-purple-50/70 border border-purple-200">
-                    <div className="text-[10px] font-bold uppercase text-purple-700">Avg Test Score</div>
-                    <div className="text-lg font-extrabold text-purple-900">
-                      {studentAnalytics.assessmentPerformance.averagePercentage ?? 0}%
-                    </div>
-                    <div className="text-[10px] text-purple-700">
-                      {studentAnalytics.assessmentPerformance.completedAttempts}/
-                      {studentAnalytics.assessmentPerformance.totalAttempts} completed
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200">
-                    <div className="text-[10px] font-bold uppercase text-amber-700">XP &amp; Trend</div>
-                    <div className="text-lg font-extrabold text-amber-900">
-                      {studentAnalytics.student.totalXp} XP
-                    </div>
-                    <div className="text-[10px] text-amber-800 font-semibold">
-                      {studentAnalytics.assessmentPerformance.performanceTrend}
-                    </div>
-                  </div>
-
-                  <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200">
-                    <div className="text-[10px] font-bold uppercase text-rose-700">Auto-Submits</div>
-                    <div className="text-lg font-extrabold text-rose-900">
-                      {studentAnalytics.assessmentPerformance.autoSubmittedCount}
-                    </div>
-                    <div className="text-[10px] text-rose-700">
-                      {studentAnalytics.assessmentPerformance.passedAttempts} tests passed
-                    </div>
-                  </div>
-                </div>
-
-                {/* Topic-wise Accuracy & Strong/Weak Topics */}
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-2.5">
-                    <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                      <TrendingUp className="w-3.5 h-3.5 text-emerald-700" />
-                      Topic-Wise Mastery &amp; Accuracy
-                    </h4>
-                    {studentAnalytics.topicBreakdown.length === 0 ? (
-                      <p className="text-xs text-slate-400">No topic submissions recorded yet.</p>
-                    ) : (
-                      <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
-                        {studentAnalytics.topicBreakdown.map((tp) => (
-                          <div key={tp.slug} className="space-y-1">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="font-bold text-slate-800">{tp.name}</span>
-                              <span className="text-slate-600 font-mono text-[11px]">
-                                {tp.problemsSolved} solved • {tp.accuracy}% AC ({tp.accepted}/{tp.submissions})
-                              </span>
-                            </div>
-                            <div className="w-full h-1.5 rounded-full bg-slate-200 overflow-hidden">
-                              <div
-                                className={`h-full rounded-full ${
-                                  tp.accuracy >= 65
-                                    ? 'bg-emerald-600'
-                                    : tp.accuracy >= 35
-                                      ? 'bg-amber-500'
-                                      : 'bg-rose-500'
-                                }`}
-                                style={{ width: `${Math.min(100, tp.accuracy)}%` }}
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-3">
-                    <div>
-                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1.5">
-                        Strong vs Weak Topics
-                      </h4>
-                      <div className="flex flex-wrap gap-1.5">
-                        {studentAnalytics.insights.strongTopics.map((t) => (
-                          <span
-                            key={t.slug}
-                            className="px-2 py-0.5 rounded-md bg-emerald-100 text-emerald-900 text-[11px] font-bold"
-                          >
-                            Strong: {t.name} ({t.accuracy}%)
-                          </span>
-                        ))}
-                        {studentAnalytics.insights.weakTopics.map((t) => (
-                          <span
-                            key={t.slug}
-                            className="px-2 py-0.5 rounded-md bg-rose-100 text-rose-900 text-[11px] font-bold"
-                          >
-                            Weak: {t.name} ({t.accuracy}%)
-                          </span>
-                        ))}
-                        {studentAnalytics.insights.strongTopics.length === 0 &&
-                          studentAnalytics.insights.weakTopics.length === 0 && (
-                            <span className="text-xs text-slate-400">
-                              Insufficient topic data to classify strengths/weaknesses.
-                            </span>
-                          )}
-                      </div>
-                    </div>
-
-                    <div>
-                      <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 mb-1.5">
-                        Languages Used &amp; Unresolved Struggles
-                      </h4>
-                      <div className="flex flex-wrap gap-1.5 mb-2">
-                        {Object.entries(studentAnalytics.learningProgress.languageUsage).map(
-                          ([lang, entry]) => (
-                            <span
-                              key={lang}
-                              className="px-2 py-0.5 rounded bg-slate-200 text-slate-800 font-mono text-[10px] font-bold uppercase"
-                            >
-                              {lang}: {entry.accepted}/{entry.submissions} AC
-                            </span>
-                          ),
-                        )}
-                      </div>
-                      {studentAnalytics.insights.frequentlyFailedProblems.length > 0 && (
-                        <div className="space-y-1">
-                          {studentAnalytics.insights.frequentlyFailedProblems.map((fp) => (
-                            <div
-                              key={fp.slug}
-                              className="text-[11px] text-rose-700 flex items-center justify-between bg-rose-50/70 px-2.5 py-1 rounded-lg border border-rose-200"
-                            >
-                              <span className="font-bold truncate">{fp.title}</span>
-                              <span className="font-mono shrink-0">{fp.failures} failed tries</span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </>
-            )}
-
-            <div>
-              <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-2">
-                Test Attempts &amp; Proctoring History ({inspectDetail?.testAttempts?.length || 0})
-              </h4>
-              <DataTable
-                rows={inspectDetail?.testAttempts || []}
-                rowKey={(a: any) => a.id}
-                emptyMessage="No test attempts recorded for this student."
-                columns={[
-                  {
-                    key: 'test',
-                    header: 'Assessment',
-                    render: (a: any) => (
-                      <span className="font-bold text-slate-900">{a.test?.title || 'Test'}</span>
-                    ),
-                  },
-                  {
-                    key: 'score',
-                    header: 'Score',
-                    render: (a: any) => (
-                      <span className="font-semibold text-slate-800">
-                        {a.score}/{a.test?.totalMarks ?? 100} ({a.percentage}%)
-                      </span>
-                    ),
-                  },
-                  {
-                    key: 'proctoring',
-                    header: 'Proctoring / Tab Switches',
-                    render: (a: any) => (
-                      <div>
-                        <span className={a.tabSwitchCount > 0 ? 'font-bold text-rose-600' : 'text-emerald-700 font-semibold'}>
-                          {a.tabSwitchCount ?? 0} Tab Switches
-                        </span>
-                        {a.autoSubmitted && (
-                          <div className="text-[10px] text-rose-600 font-bold">
-                            {a.terminationReason || 'Auto-Submitted'}
-                          </div>
-                        )}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: 'status',
-                    header: 'Status',
-                    render: (a: any) => <StatusBadge value={a.status} />,
-                  },
-                ]}
-              />
-            </div>
-
-            <div>
-              <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 mb-2">
-                Recent DSA Submissions ({inspectDetail?.submissions?.length || 0})
-              </h4>
-              <DataTable
-                rows={inspectDetail?.submissions || []}
-                rowKey={(s: any) => s.id}
-                emptyMessage="No problem submissions yet."
-                columns={[
-                  {
-                    key: 'problem',
-                    header: 'Problem',
-                    render: (s: any) => (
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-slate-900">{s.problem?.title}</span>
-                        {s.problem?.difficulty && <StatusBadge value={s.problem.difficulty} />}
-                      </div>
-                    ),
-                  },
-                  {
-                    key: 'lang',
-                    header: 'Language',
-                    render: (s: any) => <span className="font-mono uppercase">{s.language}</span>,
-                  },
-                  {
-                    key: 'verdict',
-                    header: 'Verdict',
-                    render: (s: any) => <StatusBadge value={s.verdict} />,
-                  },
-                  {
-                    key: 'cases',
-                    header: 'Cases Passed',
-                    render: (s: any) => (
-                      <span>
-                        {s.testsPassed}/{s.totalTests} ({s.runtimeMs ?? 0} ms)
-                      </span>
-                    ),
-                  },
-                ]}
-              />
-            </div>
-          </div>
-        )}
-      </Modal>
+        form={form}
+        setForm={setForm}
+        saving={saving}
+        onSave={handleSaveUser}
+      />
 
       <ConfirmModal
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDelete}
         loading={saving}
-        title="Delete User Account?"
-        description={`Are you sure you want to permanently remove "${deleteTarget?.email}"?`}
-        confirmLabel="Delete Account"
+        title="Delete or Deactivate User Account"
+        description={`Are you sure you want to remove "${
+          deleteTarget?.name || deleteTarget?.email
+        }"? Users with historical submissions or test attempts are automatically soft-deactivated so zero historical records are ever lost.`}
+        confirmLabel="Confirm Remove"
       />
     </div>
   );
 }
-

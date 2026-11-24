@@ -26,6 +26,15 @@ export default function LoginPage() {
   const { login } = useAuth();
   const { success, error } = useToast();
 
+  React.useEffect(() => {
+    // Auth pages strictly enforce pure brand light theme
+    document.documentElement.classList.remove('dark');
+    document.documentElement.setAttribute('data-theme', 'light');
+    if (document.body) {
+      document.body.classList.remove('dark');
+    }
+  }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
@@ -33,8 +42,16 @@ export default function LoginPage() {
     try {
       await login({ identifier: email, password });
       success('Welcome back to NUMU!', 'Login Successful');
+      let target = '/dashboard';
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const cb = params.get('callbackUrl');
+        if (cb && cb.startsWith('/') && !cb.startsWith('//')) {
+          target = cb;
+        }
+      }
       setTimeout(() => {
-        window.location.href = '/dashboard';
+        window.location.href = target;
       }, 300);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Invalid login credentials';
@@ -46,7 +63,7 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen w-full flex flex-col lg:flex-row bg-[#fbfcfd] text-slate-900 overflow-hidden relative select-none">
+    <div className="auth-root min-h-screen w-full flex flex-col lg:flex-row bg-[#fbfcfd] text-slate-900 overflow-hidden relative select-none">
       {/* ── Background: Continuous Paper Planes Flying in Loop Across the Whole Page ── */}
       <PaperPlanes />
 

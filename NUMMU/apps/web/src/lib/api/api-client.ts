@@ -74,6 +74,7 @@ export class ApiClient {
             'Content-Type': 'application/json',
             Accept: 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
+            'X-Numu-App': 'web',
           },
         });
 
@@ -99,6 +100,7 @@ export class ApiClient {
       'Content-Type': 'application/json',
       Accept: 'application/json',
       'X-Requested-With': 'XMLHttpRequest',
+      'X-Numu-App': 'web',
       ...headers,
     };
 

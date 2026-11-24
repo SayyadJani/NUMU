@@ -205,6 +205,126 @@ export class SubmissionsService {
   }
 
   /**
+   * Verifies a candidate reference solution against arbitrary test cases (used by Admin before adding to Question Bank).
+   */
+  async verifySolutionAgainstCases(params: {
+    language: string;
+    code: string;
+    testCases: Array<{ input: string; expectedOutput: string }>;
+    problemSlug?: string;
+  }) {
+    const cases =
+      params.testCases && params.testCases.length > 0
+        ? params.testCases
+        : [{ input: '', expectedOutput: '' }];
+
+    const langConfig = this.languageRegistry.get(params.language);
+    const cpuLimit = langConfig?.defaultCpuLimitMs ?? 2000;
+    const memoryLimit = langConfig?.defaultMemoryLimitKb ?? 262144;
+
+    const jobs: ExecutionJob[] = cases.map((tc) => ({
+      sourceCode: params.code,
+      language: params.language,
+      stdin: tc.input ?? '',
+      expectedOutput: tc.expectedOutput ?? '',
+      cpuTimeLimitMs: cpuLimit,
+      memoryLimitKb: memoryLimit,
+    }));
+
+    const results: ExecutionResult[] = [];
+    const chunkSize = 2;
+    for (let i = 0; i < jobs.length; i += chunkSize) {
+      const chunk = jobs.slice(i, i + chunkSize);
+      const chunkResults = await Promise.all(
+        chunk.map((job) => this.executionProvider.runSingle(job)),
+      );
+      results.push(...chunkResults);
+      if (chunkResults.some((r) => r.verdict === 'COMPILATION_ERROR')) {
+        break;
+      }
+    }
+
+    let testsPassed = 0;
+    let maxRuntime = 0;
+    let maxMemory = 0;
+    let overallVerdict: SubmissionVerdict = SubmissionVerdict.ACCEPTED;
+    let aggregateCompileError: string | null = null;
+    let aggregateStderr: string | null = null;
+
+    const compError = results.find(
+      (r) => r.verdict === 'COMPILATION_ERROR' || Boolean(r.compileOutput),
+    );
+    if (compError) {
+      overallVerdict = SubmissionVerdict.COMPILATION_ERROR;
+      aggregateCompileError = compError.compileOutput || 'Compilation failed';
+    }
+
+    const testCaseResults: TestCaseRunResult[] = cases.map((tc, i) => {
+      const res = results[i];
+      if (!res) {
+        return {
+          index: i + 1,
+          input: tc.input,
+          expectedOutput: (tc.expectedOutput || '').trim(),
+          userOutput: null,
+          status: overallVerdict,
+          isMatch: false,
+          runtimeMs: null,
+          memoryKb: null,
+          stdout: null,
+          stderr: aggregateCompileError,
+        };
+      }
+
+      const userOutput = res.stdout ? res.stdout.trim() : null;
+      const cleanExpected = (tc.expectedOutput || '').trim();
+      const isMatch = this.outputComparatorService.compare(userOutput, cleanExpected, {
+        problemSlug: params.problemSlug,
+      }).isMatch;
+
+      let caseVerdict: SubmissionVerdict = res.verdict as SubmissionVerdict;
+      if (res.verdict === 'ACCEPTED' || res.statusId === 3) {
+        caseVerdict = isMatch ? SubmissionVerdict.ACCEPTED : SubmissionVerdict.WRONG_ANSWER;
+      }
+
+      if (caseVerdict === SubmissionVerdict.ACCEPTED) {
+        testsPassed++;
+      } else if (overallVerdict === SubmissionVerdict.ACCEPTED) {
+        overallVerdict = caseVerdict;
+      }
+
+      if (res.runtimeMs && res.runtimeMs > maxRuntime) maxRuntime = res.runtimeMs;
+      if (res.memoryKb && res.memoryKb > maxMemory) maxMemory = res.memoryKb;
+      if (res.stderr && !aggregateStderr) aggregateStderr = res.stderr;
+
+      return {
+        index: i + 1,
+        input: tc.input,
+        expectedOutput: cleanExpected,
+        userOutput,
+        status: caseVerdict,
+        isMatch,
+        runtimeMs: res.runtimeMs,
+        memoryKb: res.memoryKb,
+        stdout: res.stdout,
+        stderr: res.stderr,
+      };
+    });
+
+    return {
+      passedAll: overallVerdict === SubmissionVerdict.ACCEPTED && testsPassed === cases.length,
+      verdict: overallVerdict,
+      testsPassed,
+      totalTests: cases.length,
+      runtimeMs: maxRuntime || null,
+      memoryKb: maxMemory || null,
+      compileError: aggregateCompileError,
+      stderr: aggregateStderr,
+      testCases: testCaseResults,
+    };
+  }
+
+  /**
    * Formal submission against all test cases.
    * Persists the submission, transitions states, and calculates terminal verdict.
    */

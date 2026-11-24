@@ -64,11 +64,21 @@ export class ProgressService {
 
     const totalProblemsSolved = userAcceptedDistinct.length;
 
-    // 3. User submission totals
+    // 3. User submission totals (evaluated submissions only; exclude QUEUED/PROCESSING)
     const [totalSubmissions, acceptedSubmissions] = await Promise.all([
-      this.prisma.submission.count({ where: { userId } }),
       this.prisma.submission.count({
-        where: { userId, verdict: SubmissionVerdict.ACCEPTED },
+        where: {
+          userId,
+          status: SubmissionStatus.COMPLETED,
+          verdict: { not: SubmissionVerdict.PENDING },
+        },
+      }),
+      this.prisma.submission.count({
+        where: {
+          userId,
+          status: SubmissionStatus.COMPLETED,
+          verdict: SubmissionVerdict.ACCEPTED,
+        },
       }),
     ]);
 
@@ -436,19 +446,42 @@ export class ProgressService {
       orderBy: { createdAt: 'asc' },
     });
 
-    // 3. Determine first accepted date for each solved problem by user
-    // A problem is "newly solved" strictly on the calendar date of its earliest accepted submission
-    const firstAcceptedSubmissions = await this.prisma.submission.groupBy({
-      by: ['problemId'],
-      where: {
-        userId,
-        verdict: SubmissionVerdict.ACCEPTED,
-        problem: { status: ContentStatus.PUBLISHED },
-      },
-      _min: {
-        createdAt: true,
-      },
-    });
+    // 3. Determine first accepted date for each solved problem by user, plus completed tests & qualifying events
+    const [firstAcceptedSubmissions, allAcceptedSubmissions, completedTestAttempts, qualifyingXpEvents] =
+      await Promise.all([
+        this.prisma.submission.groupBy({
+          by: ['problemId'],
+          where: {
+            userId,
+            verdict: SubmissionVerdict.ACCEPTED,
+            problem: { status: ContentStatus.PUBLISHED },
+          },
+          _min: {
+            createdAt: true,
+          },
+        }),
+        this.prisma.submission.findMany({
+          where: {
+            userId,
+            verdict: SubmissionVerdict.ACCEPTED,
+          },
+          select: { createdAt: true },
+        }),
+        this.prisma.testAttempt.findMany({
+          where: {
+            userId,
+            status: 'SUBMITTED',
+          },
+          select: { submittedAt: true, startedAt: true },
+        }),
+        this.prisma.xpTransaction.findMany({
+          where: {
+            userId,
+            amount: { gt: 0 },
+          },
+          select: { createdAt: true },
+        }),
+      ]);
 
     // Map: date string (YYYY-MM-DD) -> count of problems newly solved on that date
     const newlySolvedCountByDate = new Map<string, number>();
@@ -460,6 +493,22 @@ export class ProgressService {
           (newlySolvedCountByDate.get(localDateStr) || 0) + 1,
         );
       }
+    }
+
+    // Build authoritative set of lifetime QUALIFYING learning dates (local YYYY-MM-DD)
+    // Rule: Login or failed submission alone does NOT count as a qualifying streak day.
+    const qualifyingDatesSet = new Set<string>();
+    for (const sub of allAcceptedSubmissions) {
+      qualifyingDatesSet.add(this.formatDateWithOffset(sub.createdAt, tzOffsetMinutes));
+    }
+    for (const att of completedTestAttempts) {
+      const ts = att.submittedAt ?? att.startedAt;
+      if (ts) {
+        qualifyingDatesSet.add(this.formatDateWithOffset(ts, tzOffsetMinutes));
+      }
+    }
+    for (const xp of qualifyingXpEvents) {
+      qualifyingDatesSet.add(this.formatDateWithOffset(xp.createdAt, tzOffsetMinutes));
     }
 
     // 4. Group submissions by calendar date
@@ -483,8 +532,9 @@ export class ProgressService {
       const dateStr = this.formatDateWithOffset(iterDate, tzOffsetMinutes);
       const subCount = submissionCountByDate.get(dateStr) || 0;
       const solvedCount = newlySolvedCountByDate.get(dateStr) || 0;
+      const isQualifyingDay = qualifyingDatesSet.has(dateStr);
 
-      if (subCount > 0 || solvedCount > 0) {
+      if (isQualifyingDay) {
         activeDays++;
       }
       totalSubmissions += subCount;
@@ -499,14 +549,18 @@ export class ProgressService {
       iterDate.setUTCDate(iterDate.getUTCDate() + 1);
     }
 
-    // 6. Calculate consistency streaks
-    const { currentStreak, longestStreak } = this.calculateStreaks(dailyActivity);
+    // 6. Calculate deterministic lifetime consistency streaks from qualifyingDatesSet
+    const todayLocalStr = this.formatDateWithOffset(now, tzOffsetMinutes);
+    const { currentStreak, longestStreak } = this.calculateQualifyingStreaks(
+      qualifyingDatesSet,
+      todayLocalStr,
+    );
 
     return {
       startDate: this.formatDateWithOffset(startUtc, tzOffsetMinutes),
       endDate: this.formatDateWithOffset(endUtc, tzOffsetMinutes),
       totalDays: dailyActivity.length,
-      activeDays,
+      activeDays: qualifyingDatesSet.size,
       totalSubmissions,
       totalUniqueSolved,
       currentStreak,
@@ -527,40 +581,59 @@ export class ProgressService {
   }
 
   /**
-   * Calculates current and longest streaks of active days (days with >= 1 submission or solved problem).
+   * Deterministic calendar-day streak calculation across all qualifying learning dates.
+   * Only days with a completed learning action (accepted DSA problem, submitted test, or completed quiz/module) count.
    */
-  private calculateStreaks(daily: DailyActivityItem[]): {
+  public calculateQualifyingStreaks(
+    qualifyingDatesSet: Set<string>,
+    todayStr: string,
+  ): {
     currentStreak: number;
     longestStreak: number;
   } {
-    let longestStreak = 0;
-    let currentRun = 0;
+    if (qualifyingDatesSet.size === 0) {
+      return { currentStreak: 0, longestStreak: 0 };
+    }
 
-    for (let i = 0; i < daily.length; i++) {
-      const day = daily[i]!;
-      if (day.submissionCount > 0 || day.uniqueSolvedCount > 0) {
+    const sortedDates = Array.from(qualifyingDatesSet).sort();
+    const toEpochDay = (ymd: string): number => {
+      const parts = ymd.split('-');
+      const y = parseInt(parts[0] || '1970', 10);
+      const m = parseInt(parts[1] || '1', 10) - 1;
+      const d = parseInt(parts[2] || '1', 10);
+      return Math.floor(Date.UTC(y, m, d) / 86400000);
+    };
+
+    let longestStreak = 1;
+    let currentRun = 1;
+
+    for (let i = 1; i < sortedDates.length; i++) {
+      const prevDay = toEpochDay(sortedDates[i - 1]!);
+      const currDay = toEpochDay(sortedDates[i]!);
+      if (currDay - prevDay === 1) {
         currentRun++;
         if (currentRun > longestStreak) {
           longestStreak = currentRun;
         }
-      } else {
-        currentRun = 0;
+      } else if (currDay > prevDay) {
+        currentRun = 1;
       }
     }
 
-    // Current streak: count backward from the most recent day in the series
+    // Current streak: check today, or yesterday if today has no qualifying activity yet
+    const todayEpoch = toEpochDay(todayStr);
+    const epochSet = new Set(sortedDates.map(toEpochDay));
+
+    let cursorEpoch = epochSet.has(todayEpoch)
+      ? todayEpoch
+      : epochSet.has(todayEpoch - 1)
+        ? todayEpoch - 1
+        : -1;
+
     let currentStreak = 0;
-    for (let i = daily.length - 1; i >= 0; i--) {
-      const day = daily[i]!;
-      if (day.submissionCount > 0 || day.uniqueSolvedCount > 0) {
-        currentStreak++;
-      } else {
-        // If today has 0 activity, check if yesterday was active; if not, streak is 0
-        if (i === daily.length - 1) {
-          continue;
-        }
-        break;
-      }
+    while (cursorEpoch >= 0 && epochSet.has(cursorEpoch)) {
+      currentStreak++;
+      cursorEpoch--;
     }
 
     return { currentStreak, longestStreak };

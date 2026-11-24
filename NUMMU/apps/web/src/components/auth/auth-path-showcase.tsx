@@ -68,7 +68,7 @@ export function AuthPathShowcase() {
       {/* ── Top Header: Brand Logo & Title (Compacted to stay in top-left quadrant) ── */}
       <div className="relative z-20 space-y-3 shrink-0 max-w-[280px] xl:max-w-[320px]">
         <Link href="/" className="inline-flex items-center">
-          <Logo size="md" />
+          <Logo size="md" theme="light" />
         </Link>
 
         <div className="space-y-1.5 text-left pt-1">

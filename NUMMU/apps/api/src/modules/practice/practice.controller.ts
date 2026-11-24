@@ -1,4 +1,4 @@
-import { Controller, Get } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from '../auth/decorators/public.decorator';
 import {
@@ -46,5 +46,34 @@ export class PracticeController {
   getCoreSubjects() {
     return this.practiceService.getCoreSubjects();
   }
-}
 
+  @Post('events')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Record an idempotent student learning activity event (Core CS topic quiz passed, System Design completed, Dev milestone completed, or topic started)',
+  })
+  recordStudentPracticeEvent(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body()
+    body: {
+      eventType: string;
+      featureType: string;
+      entityId: string;
+      topicId?: string;
+      xpAmount?: number;
+      metadata?: Record<string, unknown>;
+      idempotencyKey?: string;
+    },
+  ) {
+    return this.practiceService.recordStudentPracticeEvent(user.id, body);
+  }
+
+  @Get('events/me')
+  @ApiOperation({
+    summary: 'Get authenticated student completed entities across Core CS, System Design, and Development tracks',
+  })
+  getMyPracticeCompletions(@CurrentUser() user: AuthenticatedUser) {
+    return this.practiceService.getStudentPracticeCompletions(user.id);
+  }
+}

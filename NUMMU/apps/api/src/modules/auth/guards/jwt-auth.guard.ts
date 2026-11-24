@@ -10,6 +10,7 @@ import { type Request } from 'express';
 import { TokenService } from '../services/token.service';
 import { PrismaService } from '../../../prisma/prisma.service';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { getCookieNamesForScope, resolveAppScope } from '../utils/cookie.helper';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -126,9 +127,11 @@ export class JwtAuthGuard implements CanActivate {
   }
 
   private extractTokenFromRequest(req: Request): string | null {
-    // 1. Try reading from HttpOnly cookie
-    if (req.cookies && typeof req.cookies['numu_access_token'] === 'string') {
-      return req.cookies['numu_access_token'];
+    // 1. Try reading from app-scoped HttpOnly cookie (admin vs web never collide on localhost)
+    const scope = resolveAppScope(req);
+    const cookieNames = getCookieNamesForScope(scope);
+    if (req.cookies && typeof req.cookies[cookieNames.access] === 'string') {
+      return req.cookies[cookieNames.access];
     }
 
     // 2. Fallback to Authorization header Bearer token

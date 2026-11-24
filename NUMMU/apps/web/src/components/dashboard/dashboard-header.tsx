@@ -260,21 +260,6 @@ export function DashboardHeader() {
             <span>{streak}</span>
           </div>
 
-          {/* Dark / Light Theme Toggle Button */}
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="p-2 rounded-xl text-slate-600 hover:bg-slate-100 hover:text-slate-900 transition-all cursor-pointer"
-            title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-            aria-label="Toggle Dark Mode"
-          >
-            {isDark ? (
-              <Sun className="w-4.5 h-4.5 text-amber-400" />
-            ) : (
-              <Moon className="w-4.5 h-4.5 text-slate-600" />
-            )}
-          </button>
-
           {/* Notification Bell with Popover */}
           <div ref={notifRef} className="relative">
             <button

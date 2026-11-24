@@ -4,8 +4,38 @@ import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { DUMMY_TESTS } from '@/data/tests-data';
-import { DUMMY_CONTESTS } from '@/data/profile';
 import type { TestItem } from '@/types/tests';
+
+interface PastContestItem {
+  id: string;
+  contestName: string;
+  date: string;
+  rank: number;
+  totalParticipants: number;
+  score: number;
+  ratingChange: number;
+}
+
+const PAST_CONTESTS: PastContestItem[] = [
+  {
+    id: 'c-42',
+    contestName: 'NUMU Weekly Contest #42',
+    date: 'Nov 10, 2026',
+    rank: 18,
+    totalParticipants: 1420,
+    score: 360,
+    ratingChange: 24,
+  },
+  {
+    id: 'c-41',
+    contestName: 'NUMU Weekly Contest #41',
+    date: 'Nov 3, 2026',
+    rank: 42,
+    totalParticipants: 1380,
+    score: 290,
+    ratingChange: 12,
+  },
+];
 
 const DUMMY_UPCOMING_CONTEST = {
   id: 'contest-43',
@@ -296,7 +326,7 @@ export default function DashboardTestsPage() {
 
   // Filtered Contests
   const filteredContests = useMemo(() => {
-    return DUMMY_CONTESTS.filter((c) => {
+    return PAST_CONTESTS.filter((c) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         return c.contestName.toLowerCase().includes(q);
@@ -539,7 +569,7 @@ export default function DashboardTestsPage() {
             <div className="flex items-center gap-6 border-b border-slate-200 self-start">
               {([
                 { key: 'tests', label: 'All Tests & Assessments', icon: ClipboardList, count: testsList.length },
-                { key: 'contests', label: 'Contests & Competitive Arena', icon: Trophy, count: DUMMY_CONTESTS.length },
+                { key: 'contests', label: 'Contests & Competitive Arena', icon: Trophy, count: PAST_CONTESTS.length },
               ] as const).map(({ key, label, icon: Icon, count }) => {
                 const active = mainTab === key;
                 return (

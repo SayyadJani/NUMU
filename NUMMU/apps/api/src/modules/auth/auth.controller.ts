@@ -27,7 +27,12 @@ import { ResetPasswordDto } from './dto/reset-password.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { Public } from './decorators/public.decorator';
 import { CurrentUser, type AuthenticatedUser } from './decorators/current-user.decorator';
-import { setAuthCookies, clearAuthCookies, REFRESH_TOKEN_COOKIE } from './utils/cookie.helper';
+import {
+  setAuthCookies,
+  clearAuthCookies,
+  resolveAppScope,
+  getCookieNamesForScope,
+} from './utils/cookie.helper';
 
 @ApiTags('Auth')
 @Controller('auth')
@@ -50,8 +55,9 @@ export class AuthController {
 
     const result = await this.authService.register(dto, userAgent, ipAddress);
 
-    // Set secure HttpOnly cookies in response
-    setAuthCookies(res, result.accessToken, result.refreshToken);
+    // Set app-scoped secure HttpOnly cookies in response
+    const scope = resolveAppScope(req);
+    setAuthCookies(res, result.accessToken, result.refreshToken, scope);
 
     return {
       success: true,
@@ -77,8 +83,9 @@ export class AuthController {
 
     const result = await this.authService.login(dto, userAgent, ipAddress);
 
-    // Set secure HttpOnly cookies in response
-    setAuthCookies(res, result.accessToken, result.refreshToken);
+    // Set app-scoped secure HttpOnly cookies in response
+    const scope = resolveAppScope(req);
+    setAuthCookies(res, result.accessToken, result.refreshToken, scope);
 
     return {
       success: true,
@@ -99,8 +106,9 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
-    // Read from HttpOnly cookie first, fallback to JSON body for non-browser clients
-    const tokenFromCookie = req.cookies?.[REFRESH_TOKEN_COOKIE];
+    const scope = resolveAppScope(req);
+    const cookieNames = getCookieNamesForScope(scope);
+    const tokenFromCookie = req.cookies?.[cookieNames.refresh];
     const refreshToken = tokenFromCookie || dto.refreshToken;
 
     const userAgent = req.headers['user-agent'];
@@ -108,8 +116,8 @@ export class AuthController {
 
     const result = await this.authService.refresh(refreshToken, userAgent, ipAddress);
 
-    // Set rotated secure cookies
-    setAuthCookies(res, result.accessToken, result.refreshToken);
+    // Set rotated app-scoped secure cookies
+    setAuthCookies(res, result.accessToken, result.refreshToken, scope);
 
     return {
       success: true,
@@ -128,13 +136,15 @@ export class AuthController {
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
+    const scope = resolveAppScope(req);
+    const cookieNames = getCookieNamesForScope(scope);
     try {
-      const refreshToken = req.cookies?.[REFRESH_TOKEN_COOKIE];
+      const refreshToken = req.cookies?.[cookieNames.refresh];
       await this.authService.logout(refreshToken);
     } catch {
       // Never fail cookie clearance on revocation error
     } finally {
-      clearAuthCookies(res);
+      clearAuthCookies(res, scope);
     }
 
     return {
@@ -182,10 +192,11 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'All active sessions terminated' })
   async logoutAll(
     @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const result = await this.authService.logoutAll(user.id);
-    clearAuthCookies(res);
+    clearAuthCookies(res, resolveAppScope(req));
     return {
       success: true,
       data: result,

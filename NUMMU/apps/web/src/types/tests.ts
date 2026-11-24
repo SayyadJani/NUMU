@@ -84,12 +84,41 @@ export interface AttemptQuestion {
   }[];
 }
 
+export interface AttemptMcqQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  marks: number;
+  topic?: string;
+}
+
+export interface McqAnswerState {
+  selectedOptionIndex: number | null;
+  isMarkedForReview?: boolean;
+  timeSpentSeconds?: number;
+}
+
+export interface McqResultItem {
+  id: string;
+  number: number;
+  prompt: string;
+  options: string[];
+  selectedOptionIndex: number | null;
+  correctIndex: number;
+  isCorrect: boolean;
+  marks: number;
+  marksAwarded: number;
+  explanation?: string;
+  topic?: string;
+}
+
 export interface TestAttemptState {
   attemptId: string;
   test: {
     id: string;
     slug: string;
     title: string;
+    testType?: 'CODING' | 'MCQ' | 'HYBRID';
     durationMinutes: number;
     passPercentage: number;
     totalMarks: number;
@@ -108,6 +137,8 @@ export interface TestAttemptState {
   autoSubmitted?: boolean;
   terminationReason?: string | null;
   questions: AttemptQuestion[];
+  mcqQuestions?: AttemptMcqQuestion[];
+  mcqAnswers?: Record<string, McqAnswerState>;
   answers: Record<number, {
     code: string;
     language: string;
@@ -123,9 +154,11 @@ export interface TestAttemptState {
 }
 
 export interface AutosaveAnswerPayload {
-  problemSlug: string;
-  code: string;
-  language: string;
+  problemSlug?: string;
+  code?: string;
+  language?: string;
+  mcqId?: string;
+  selectedOptionIndex?: number | null;
   isMarkedForReview?: boolean;
   timeSpentSeconds?: number;
   currentQuestionIndex?: number;
@@ -163,8 +196,11 @@ export interface FinalizeTestResult {
   testId: string;
   testSlug: string;
   testTitle: string;
+  testType?: 'CODING' | 'MCQ' | 'HYBRID';
   status: string;
   score: number;
+  codingScore?: number;
+  mcqScore?: number;
   totalMarks: number;
   percentage: number;
   passed: boolean;
@@ -181,6 +217,7 @@ export interface FinalizeTestResult {
     incorrectCount: number;
     unattemptedCount: number;
   };
+  mcqResults?: McqResultItem[];
   questions?: {
     number: number;
     title: string;

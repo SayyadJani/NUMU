@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useMemo, useEffect } from 'react';
+import { DevelopmentPageSkeleton } from '@/components/practice/practice-skeletons';
 import Link from 'next/link';
 import Image from 'next/image';
 import {
@@ -164,12 +165,17 @@ export default function DevelopmentPage() {
   const [isNewProjectModalOpen, setIsNewProjectModalOpen] = useState(false);
   const [newProjectTitle, setNewProjectTitle] = useState('');
   const [newProjectType, setNewProjectType] = useState<'fullstack' | 'frontend' | 'backend'>('fullstack');
+  const [loading, setLoading] = useState(true);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   useEffect(() => {
     let mounted = true;
     practiceService.getDevelopmentTracks().then((backendTracks) => {
-      if (!mounted || !backendTracks || backendTracks.length === 0) return;
+      if (!mounted) return;
+      if (!backendTracks || backendTracks.length === 0) {
+        setLoading(false);
+        return;
+      }
 
       const mappedTracks: TechTrack[] = backendTracks.map((bt) => ({
         id: bt.slug || bt.id,
@@ -247,8 +253,10 @@ export default function DevelopmentPage() {
       if (allModules.length > 0) {
         setModules(allModules);
       }
+      setLoading(false);
     }).catch((err) => {
       console.warn('Failed to load practice development tracks from API', err);
+      if (mounted) setLoading(false);
     });
 
     return () => {
@@ -287,15 +295,37 @@ export default function DevelopmentPage() {
 
   // Handle milestone toggle
   const toggleMilestone = (id: string) => {
+    let becameDone = false;
     setMilestones((prev) =>
-      prev.map((m) => (m.id === id ? { ...m, done: !m.done } : m))
+      prev.map((m) => {
+        if (m.id === id) {
+          becameDone = !m.done;
+          return { ...m, done: !m.done };
+        }
+        return m;
+      })
     );
+    if (becameDone) {
+      void practiceService.recordPracticeEvent({
+        eventType: 'DEV_MILESTONE_COMPLETED',
+        featureType: 'DEVELOPMENT',
+        entityId: id,
+        xpAmount: 20,
+      });
+    }
     showToast('Milestone updated!');
   };
 
   // Handle sprint submission
   const handleSubmitSprint = (projId: string) => {
     setSubmittedSprintMap((prev) => ({ ...prev, [projId]: true }));
+    void practiceService.recordPracticeEvent({
+      eventType: 'DEV_MILESTONE_COMPLETED',
+      featureType: 'DEVELOPMENT',
+      entityId: projId,
+      xpAmount: 30,
+      metadata: { action: 'sprint_submitted' },
+    });
     showToast('Sprint successfully submitted for PR review! 🎉');
   };
 
@@ -309,11 +339,15 @@ export default function DevelopmentPage() {
 
   // Handle module completion
   const handleAdvanceModule = (modId: string) => {
+    let completedModule = false;
     setModules((prev) =>
       prev.map((m) => {
         if (m.id === modId) {
           const nextCompleted = Math.min(m.totalLessons, m.completedLessons + 1);
           const nextPct = Math.round((nextCompleted / m.totalLessons) * 100);
+          if (nextCompleted >= m.totalLessons) {
+            completedModule = true;
+          }
           return {
             ...m,
             completedLessons: nextCompleted,
@@ -323,6 +357,14 @@ export default function DevelopmentPage() {
         return m;
       })
     );
+    if (completedModule) {
+      void practiceService.recordPracticeEvent({
+        eventType: 'DEV_MILESTONE_COMPLETED',
+        featureType: 'DEVELOPMENT',
+        entityId: modId,
+        xpAmount: 25,
+      });
+    }
     showToast('Lesson completed! XP earned 🔥');
   };
 
@@ -357,6 +399,8 @@ export default function DevelopmentPage() {
 
   // Completed milestones count
   const completedMilestonesCount = milestones.filter((m) => m.done).length;
+
+  if (loading) return <DevelopmentPageSkeleton />;
 
   return (
     <>
@@ -400,50 +444,50 @@ export default function DevelopmentPage() {
           <div className="grid grid-cols-12 gap-4">
 
             {/* ── 1. Hero Card (5 Cols) with Background Image Asset ── */}
-            <div className="col-span-12 lg:col-span-5 relative rounded-2xl sm:rounded-3xl overflow-hidden shadow-sm border border-slate-200/80 group bg-slate-900 aspect-[2525/1457] flex items-center justify-center">
+            <div className="col-span-12 lg:col-span-5 relative rounded-2xl overflow-hidden p-6 flex flex-col justify-between min-h-[220px] shadow-sm border border-slate-200/80 group bg-[#071a14]">
               <Image
-                src="/assets/cards/dsa-hero-card.png"
+                src="/assets/cards/dev-hero-card.png"
                 alt="Build Production SaaS. Ship like a Senior."
                 fill
-                className="object-cover block select-none pointer-events-none"
+                className="object-cover object-center block select-none pointer-events-none"
                 priority
               />
 
-              {/* Text Copy & Re-styled Interactive Buttons */}
-              <div className="absolute inset-0 p-5 sm:p-6 lg:p-7 flex flex-col justify-between z-10 w-[58%] sm:w-[55%]">
+              {/* Text Copy & Interactive Buttons */}
+              <div className="relative z-10 flex flex-col h-full justify-between max-w-[66%]">
                 {/* Header text content */}
-                <div className="space-y-1.5 sm:space-y-2">
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-emerald-300 text-[10px] sm:text-xs font-semibold tracking-wide w-fit shadow-xs">
-                    <Sparkles className="w-3 h-3 text-emerald-400" />
+                <div>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-emerald-300 text-[10px] font-bold uppercase tracking-widest w-fit mb-3">
+                    <Sparkles className="w-3 h-3 text-emerald-400 shrink-0" />
                     <span>Fullstack Track • Level 4</span>
                   </div>
 
-                  <h1 className="text-sm sm:text-lg md:text-xl lg:text-2xl font-black text-white leading-tight tracking-tight drop-shadow-sm">
-                    Build Production SaaS, <br className="hidden sm:inline" />
-                    <span className="bg-gradient-to-r from-emerald-300 via-teal-200 to-emerald-400 bg-clip-text text-transparent">
+                  <h1 className="text-xl font-extrabold text-white leading-snug tracking-tight">
+                    Build Production SaaS,{' '}
+                    <span className="text-emerald-400">
                       Ship Like a Senior.
                     </span>
                   </h1>
 
-                  <p className="text-[10px] sm:text-xs text-purple-100/80 leading-relaxed font-medium line-clamp-2 drop-shadow-xs max-w-[300px]">
-                    Architect fullstack apps with Next.js 15, PostgreSQL & Docker. Earn verified PR code reviews and showcase real production commits.
+                  <p className="text-xs text-slate-200 mt-2 leading-relaxed">
+                    Architect fullstack apps with Next.js 15, PostgreSQL &amp; Docker, and earn verified PR code reviews.
                   </p>
                 </div>
 
-                {/* Restyled Action Buttons */}
-                <div className="flex items-center gap-2 sm:gap-2.5 pt-1">
+                {/* Action Buttons */}
+                <div className="flex items-center gap-2.5 mt-4">
                   <a
                     href="#active-projects"
-                    className="group/btn flex items-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2.5 bg-gradient-to-r from-emerald-400 via-emerald-500 to-teal-400 hover:from-emerald-300 hover:via-emerald-400 hover:to-teal-300 text-slate-950 text-[11px] sm:text-xs font-black rounded-xl transition-all shadow-md shadow-emerald-950/40 hover:shadow-lg hover:shadow-emerald-500/25 hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
+                    className="group/btn inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold rounded-xl transition-all shadow-lg shadow-emerald-950/40 whitespace-nowrap"
                   >
                     <span>Resume Capstone</span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover/btn:translate-x-0.5 transition-transform" />
+                    <ArrowRight className="w-3.5 h-3.5 shrink-0 group-hover/btn:translate-x-0.5 transition-transform" />
                   </a>
                   <a
                     href="#tech-tracks"
-                    className="flex items-center gap-1.5 px-3.5 py-2 sm:px-4 sm:py-2.5 bg-white/15 hover:bg-white/25 text-white text-[11px] sm:text-xs font-bold rounded-xl transition-all shadow-xs border border-white/25 hover:border-white/40 backdrop-blur-md hover:-translate-y-0.5 active:translate-y-0 active:scale-95"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded-xl transition-all border border-white/20 backdrop-blur-md whitespace-nowrap"
                   >
-                    <Layers className="w-3.5 h-3.5 text-emerald-300" />
+                    <Layers className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
                     <span>Tech Tracks</span>
                   </a>
                 </div>

@@ -37,7 +37,9 @@ import {
   X,
   Sun,
   Moon,
+  StickyNote,
 } from 'lucide-react';
+import { DsaProblemNotesTab, getSavedDsaNotesMap } from '@/components/practice/dsa-problem-notes';
 import { dsaService } from '@/services/dsa.service';
 import { submissionsService } from '@/services/submissions.service';
 import { useAuth } from '@/contexts/auth-context';
@@ -120,6 +122,35 @@ function removeSavedDraft(userId: string | undefined, slug: string, lang: string
   inMemoryDraftStore.delete(key);
 }
 
+function renderFormattedDescription(text: string) {
+  const paragraphs = text.split(/\n\n+/);
+
+  return (
+    <div className="space-y-3.5 text-[13.5px] leading-relaxed text-slate-800 dark:text-slate-200">
+      {paragraphs.map((para, pIdx) => {
+        const parts = para.split(/`([^`]+)`/g);
+        return (
+          <p key={pIdx} className="leading-relaxed">
+            {parts.map((part, i) => {
+              if (i % 2 === 1) {
+                return (
+                  <code
+                    key={i}
+                    className="px-1.5 py-0.5 mx-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 font-mono text-xs border border-slate-200/80 dark:border-slate-700/80 select-all"
+                  >
+                    {part}
+                  </code>
+                );
+              }
+              return part;
+            })}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 interface ProblemPageProps {
   params: Promise<{ slug: string }>;
 }
@@ -141,8 +172,14 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
   const [expandedHints, setExpandedHints] = useState<number[]>([]);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Left panel tab: 'description' | 'solution'
-  const [leftTab, setLeftTab] = useState<'description' | 'solution'>('description');
+  // Left panel tab: 'description' | 'solution' | 'notes'
+  const [leftTab, setLeftTab] = useState<'description' | 'solution' | 'notes'>('description');
+  const [hasProblemNote, setHasProblemNote] = useState(false);
+
+  useEffect(() => {
+    const map = getSavedDsaNotesMap();
+    setHasProblemNote(Boolean(map[slug]?.content?.trim()));
+  }, [slug]);
 
   // Quick Problem Switcher Drawer state
   const [isProblemListOpen, setIsProblemListOpen] = useState(false);
@@ -815,7 +852,7 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
 
                 <button
                   onClick={() => setLeftTab('solution')}
-                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 ${
+                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${
                     leftTab === 'solution'
                       ? 'bg-white text-emerald-800 shadow-2xs font-bold'
                       : 'text-slate-600 hover:text-slate-900'
@@ -829,6 +866,21 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
                     </span>
                   )}
                 </button>
+
+                <button
+                  onClick={() => setLeftTab('notes')}
+                  className={`px-3 py-1 text-xs font-semibold rounded-md transition-all flex items-center gap-1.5 cursor-pointer ${
+                    leftTab === 'notes'
+                      ? 'bg-white text-emerald-800 shadow-2xs font-bold'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <StickyNote className="w-3.5 h-3.5 text-amber-500" />
+                  <span>Notes</span>
+                  {hasProblemNote && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                  )}
+                </button>
               </div>
             </div>
 
@@ -836,19 +888,28 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
               {leftTab === 'description' ? (
                 <>
-                  <div className="space-y-2">
-                    <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                  <div className="space-y-2.5">
+                    <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 tracking-tight">
                       {problem.title}
                     </h1>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {problem.difficulty && (
+                        <span
+                          className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
+                            DIFF_BADGE[problem.difficulty] || 'text-slate-600 bg-slate-100 border-slate-200'
+                          }`}
+                        >
+                          {problem.difficulty.charAt(0) + problem.difficulty.slice(1).toLowerCase()}
+                        </span>
+                      )}
                       {problem.topics.map((t) => (
                         <span
                           key={t.slug}
                           className={`text-[10px] font-semibold px-2 py-0.5 rounded-md ${
                             t.isPrimary
-                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
-                              : 'bg-slate-100 text-slate-600'
+                              ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800'
+                              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400'
                           }`}
                         >
                           {t.name}
@@ -857,77 +918,61 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
                     </div>
                   </div>
 
-                  {/* Problem Description */}
-                  <div className="space-y-2.5">
-                    <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      <FileText className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>Statement</span>
-                    </div>
-                    <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-line font-normal">
-                      {problem.description}
-                    </div>
-                  </div>
+                  {/* Problem Description (LeetCode Typography) */}
+                  {renderFormattedDescription(problem.description)}
 
-                  {/* Examples */}
+                  {/* Examples (LeetCode Style) */}
                   {problem.examples && problem.examples.length > 0 && (
-                    <div className="space-y-3">
-                      <div className="flex items-center gap-2 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        <Code2 className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Examples</span>
-                      </div>
-                      <div className="space-y-3">
-                        {problem.examples.map((ex, idx) => (
-                          <div
-                            key={ex.id || idx}
-                            className="rounded-xl border border-slate-200 bg-slate-50/50 overflow-hidden text-xs"
-                          >
-                            <div className="px-3.5 py-1.5 bg-slate-100/70 border-b border-slate-200/80 font-bold text-slate-700 text-xs">
-                              Example {idx + 1}
-                            </div>
-                            <div className="p-3.5 space-y-2 font-mono">
-                              <div>
-                                <span className="text-slate-500 font-sans font-medium text-[11px] block mb-0.5">Input:</span>
-                                <div className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 text-slate-800 select-all font-mono">
-                                  {ex.input}
-                                </div>
-                              </div>
-                              <div>
-                                <span className="text-slate-500 font-sans font-medium text-[11px] block mb-0.5">Output:</span>
-                                <div className="bg-white px-3 py-1.5 rounded-lg border border-slate-200 text-emerald-700 font-semibold select-all font-mono">
-                                  {ex.output}
-                                </div>
-                              </div>
-                              {ex.explanation && (
-                                <div className="pt-1">
-                                  <span className="text-slate-500 font-sans font-medium text-[11px] block mb-0.5">Explanation:</span>
-                                  <div className="font-sans text-slate-600 text-xs leading-relaxed bg-white/60 p-2.5 rounded-lg border border-slate-200/60">
-                                    {ex.explanation}
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+                    <div className="space-y-4 pt-1">
+                      {problem.examples.map((ex, idx) => (
+                        <div key={ex.id || idx} className="space-y-2">
+                          <p className="text-xs sm:text-[13px] font-bold text-slate-800 dark:text-slate-200">
+                            Example {idx + 1}:
+                          </p>
+                          <pre className="p-3.5 sm:p-4 rounded-xl bg-slate-50/90 dark:bg-slate-900/60 border border-slate-200/80 dark:border-slate-800 font-mono text-xs sm:text-[13px] leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-wrap overflow-x-auto selection:bg-emerald-500/20">
+                            <strong className="text-slate-900 dark:text-slate-100 font-semibold select-none">
+                              Input:{' '}
+                            </strong>
+                            <span>{ex.input}</span>
+                            {'\n'}
+                            <strong className="text-slate-900 dark:text-slate-100 font-semibold select-none">
+                              Output:{' '}
+                            </strong>
+                            <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+                              {ex.output}
+                            </span>
+                            {ex.explanation && (
+                              <>
+                                {'\n'}
+                                <strong className="text-slate-900 dark:text-slate-100 font-semibold select-none">
+                                  Explanation:{' '}
+                                </strong>
+                                <span className="font-sans text-slate-600 dark:text-slate-400 text-xs">
+                                  {ex.explanation}
+                                </span>
+                              </>
+                            )}
+                          </pre>
+                        </div>
+                      ))}
                     </div>
                   )}
 
-                  {/* Constraints */}
+                  {/* Constraints (LeetCode Style) */}
                   {problem.constraints && problem.constraints.length > 0 && (
-                    <div className="space-y-2">
-                      <div className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        Constraints
-                      </div>
-                      <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3.5">
-                        <ul className="space-y-1.5 text-xs text-slate-700 font-mono">
-                          {problem.constraints.map((c, i) => (
-                            <li key={i} className="flex items-start gap-2">
-                              <span className="text-emerald-600 font-bold select-none">•</span>
-                              <span>{c}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
+                    <div className="space-y-2.5 pt-2">
+                      <p className="text-xs sm:text-[13px] font-bold text-slate-800 dark:text-slate-200">
+                        Constraints:
+                      </p>
+                      <ul className="list-disc list-inside space-y-1.5 text-xs sm:text-[13px] text-slate-700 dark:text-slate-300 font-mono pl-1">
+                        {problem.constraints.map((c, i) => (
+                          <li key={i} className="leading-relaxed">
+                            <code className="text-xs font-mono bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 px-1.5 py-0.5 rounded border border-slate-200/70 dark:border-slate-700/70">
+                              {c}
+                            </code>
+                          </li>
+                        ))}
+                      </ul>
                     </div>
                   )}
 
@@ -969,7 +1014,7 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
                     </div>
                   )}
                 </>
-              ) : (
+              ) : leftTab === 'solution' ? (
                 /* Left Tab: Solution Section */
                 <div className="space-y-5">
                   <div>
@@ -1086,6 +1131,16 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
                     </>
                   )}
                 </div>
+              ) : (
+                <DsaProblemNotesTab
+                  problemSlug={slug}
+                  problemTitle={problem.title}
+                  {...(problem.difficulty ? { difficulty: problem.difficulty } : {})}
+                  {...(problem.topics?.[0]?.name ? { topicName: problem.topics[0].name } : {})}
+                  currentCode={userCode}
+                  selectedLang={selectedLang}
+                  onNoteCountChange={(hasNote) => setHasProblemNote(hasNote)}
+                />
               )}
             </div>
           </div>

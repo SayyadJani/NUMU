@@ -18,12 +18,30 @@ import {
   type AuthenticatedUser,
 } from '../auth/decorators/current-user.decorator';
 import { AdminService, type BulkProblemRecordInput } from './admin.service';
+import { StudentTrackingService } from './student-tracking.service';
+import {
+  type FeatureType,
+  type StudentEventType,
+} from './tracking/tracking-types';
 
 @ApiTags('Admin Management & Analytics')
 @Controller('admin')
 @AdminOnly()
 export class AdminController {
-  constructor(private readonly adminService: AdminService) {}
+  constructor(
+    private readonly adminService: AdminService,
+    private readonly studentTrackingService: StudentTrackingService,
+  ) {}
+
+  // ── Phase 1: System Audit Report ──
+  @Get('analytics/audit-report')
+  @ApiOperation({
+    summary:
+      'Admin: Live system audit report across Questions, Topics, Tests, Streaks, Activity, and Analytics',
+  })
+  getSystemAuditReport() {
+    return this.studentTrackingService.getSystemAuditReport();
+  }
 
   // ── Topics & Curriculum Distribution ──
   @Get('topics-curriculum')
@@ -32,6 +50,24 @@ export class AdminController {
   })
   getTopicsCurriculum() {
     return this.adminService.getTopicsWithCurriculumStats();
+  }
+
+  // ── Solution & Test Case Verification Before Question Bank Save ──
+  @Post('problems/verify-solution')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Admin: Verify reference solution against test cases via Judge0 before saving to Question Bank',
+  })
+  verifyProblemSolution(
+    @Body()
+    body: {
+      language: string;
+      code: string;
+      testCases: Array<{ input: string; expectedOutput: string }>;
+      problemSlug?: string;
+    },
+  ) {
+    return this.adminService.verifyProblemSolution(body);
   }
 
   // ── Bulk Problem Validation & Import ──
@@ -176,17 +212,198 @@ export class AdminController {
     return this.adminService.removeBatchMember(user, id, userId);
   }
 
-  // ── Comprehensive Student-Wise Analytics ──
+  // ── Phase 7 & 10: Complete Student-Wise 360° Analytics Endpoints ──
+
   @Get('students/:id/analytics')
   @ApiOperation({
     summary:
-      'Admin: Complete student-wise analytics (DSA progress, topic accuracy, strong/weak topics, test trends)',
+      'Admin: Complete 360° student analytics (overview, question ledger, topic completion across all tracks, test attendance, daily streak heatmap, weekly/monthly trends, and insights)',
   })
   getStudentAnalytics(
     @CurrentUser() user: AuthenticatedUser,
     @Param('id') id: string,
+    @Query('tzOffsetMinutes') tzOffsetMinutes?: string,
   ) {
-    return this.adminService.getStudentAnalytics(user, id);
+    return this.studentTrackingService.getStudentFullAnalytics(user, id, {
+      tzOffsetMinutes: tzOffsetMinutes !== undefined ? Number(tzOffsetMinutes) : undefined,
+    });
+  }
+
+  @Get('students/:id/overview')
+  @ApiOperation({
+    summary: 'Admin: Student overview profile, registration, batches, streak summary, and top KPIs',
+  })
+  getStudentOverview(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.studentTrackingService.getStudentOverview(user, id);
+  }
+
+  @Get('students/:id/activity')
+  @ApiOperation({
+    summary: 'Admin: Student chronological activity event stream and 365-day learning heatmap',
+  })
+  getStudentActivity(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.studentTrackingService.getStudentActivity(user, id);
+  }
+
+  @Get('students/:id/question-progress')
+  @ApiOperation({
+    summary:
+      'Admin: Detailed question-level progress (unique attempted/solved/unsolved, first-try solves, revisited, difficulty breakdown, per-question ledger)',
+  })
+  getStudentQuestionProgress(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.studentTrackingService.getStudentQuestionProgress(user, id);
+  }
+
+  @Get('students/:id/topic-progress')
+  @ApiOperation({
+    summary:
+      'Admin: Topic completion tracking across DSA, Core CS, System Design, and Development tracks',
+  })
+  getStudentTopicProgress(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.studentTrackingService.getStudentTopicProgress(user, id);
+  }
+
+  @Get('students/:id/assessment-history')
+  @ApiOperation({
+    summary:
+      'Admin: Student assessment history with marks, percentages, duration, proctoring violations, and per-question answers',
+  })
+  getStudentAssessmentHistory(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.studentTrackingService.getStudentAssessmentHistory(user, id);
+  }
+
+  @Get('students/:id/attendance')
+  @ApiOperation({
+    summary:
+      'Admin: Student assessment attendance ledger (assigned, attended, completed, missed, incomplete, not started)',
+  })
+  getStudentAttendance(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.studentTrackingService.getStudentAttendance(user, id);
+  }
+
+  @Get('students/:id/streaks')
+  @ApiOperation({
+    summary:
+      'Admin: Student daily qualifying activity streaks, active/inactive days, and 365-day calendar',
+  })
+  getStudentStreaks(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.studentTrackingService.getStudentStreaks(user, id);
+  }
+
+  @Get('students/:id/performance')
+  @ApiOperation({
+    summary:
+      'Admin: Student weekly/monthly performance trends, strongest/weakest topics, and data-verified recommendations',
+  })
+  getStudentPerformance(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.studentTrackingService.getStudentPerformance(user, id);
+  }
+
+  @Post('students/:id/activity-events')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Admin: Record an idempotent student activity event',
+  })
+  recordStudentActivityEvent(
+    @Param('id') studentId: string,
+    @Body()
+    body: {
+      eventType: StudentEventType;
+      featureType: FeatureType;
+      entityId: string;
+      topicId?: string;
+      assessmentId?: string;
+      batchId?: string;
+      idempotencyKey?: string;
+      xpAmount?: number;
+      metadata?: Record<string, unknown>;
+    },
+  ) {
+    return this.studentTrackingService.recordActivityEvent({
+      userId: studentId,
+      ...body,
+      source: 'admin',
+    });
+  }
+
+  // ── Phase 8 & 10: Admin-Wide Student Analytics, Batch Comparisons & Topic Completion ──
+
+  @Get('analytics/students')
+  @ApiOperation({
+    summary:
+      'Admin: Platform-wide student tracking dashboard with leaderboards, attention alerts, and multi-dimensional filters',
+  })
+  getAdminWideStudentsAnalytics(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('search') search?: string,
+    @Query('batchId') batchId?: string,
+    @Query('topicSlug') topicSlug?: string,
+    @Query('difficulty') difficulty?: string,
+    @Query('assessmentId') assessmentId?: string,
+    @Query('activityStatus') activityStatus?: string,
+    @Query('startDate') startDate?: string,
+    @Query('endDate') endDate?: string,
+    @Query('sortBy') sortBy?: string,
+    @Query('sortOrder') sortOrder?: 'asc' | 'desc',
+    @Query('page') page?: string,
+    @Query('limit') limit?: string,
+  ) {
+    return this.studentTrackingService.getAdminWideStudentAnalytics(user, {
+      search,
+      batchId,
+      topicSlug,
+      difficulty,
+      assessmentId,
+      activityStatus,
+      startDate,
+      endDate,
+      sortBy,
+      sortOrder,
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+    });
+  }
+
+  @Get('analytics/batches')
+  @ApiOperation({
+    summary: 'Admin: Batch-wise student participation, submissions, and test attempt analytics',
+  })
+  getAdminBatchesAnalytics(@CurrentUser() user: AuthenticatedUser) {
+    return this.adminService.listBatches(user);
+  }
+
+  @Get('analytics/topics')
+  @ApiOperation({
+    summary: 'Admin: Topic-wise student completion and curriculum accuracy analytics',
+  })
+  getAdminTopicsAnalytics(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('batchId') batchId?: string,
+  ) {
+    return this.studentTrackingService.getAdminTopicsAnalyticsSummary(user, batchId);
   }
 }
-

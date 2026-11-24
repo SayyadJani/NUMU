@@ -244,5 +244,139 @@ export class PracticeService {
       orderBy: { order: 'asc' },
     });
   }
+
+  // ─── Idempotent Student Practice Activity Event Tracking ────────────────────
+
+  async recordStudentPracticeEvent(
+    userId: string,
+    payload: {
+      eventType: string;
+      featureType: string;
+      entityId: string;
+      topicId?: string;
+      xpAmount?: number;
+      metadata?: Record<string, unknown>;
+      idempotencyKey?: string;
+    },
+  ) {
+    const eventType = String(payload.eventType || 'LEARNING_ACTIVITY_COMPLETED')
+      .trim()
+      .toUpperCase();
+    const featureType = String(payload.featureType || 'CORE_CS')
+      .trim()
+      .toUpperCase();
+    const entityId = String(payload.entityId || '').trim();
+
+    if (!entityId) {
+      return { recorded: false, duplicate: false };
+    }
+
+    const isNonQualifying =
+      eventType === 'QUESTION_OPENED' ||
+      eventType === 'TOPIC_STARTED' ||
+      eventType === 'CORE_QUIZ_FAILED';
+
+    const xpAmount = isNonQualifying
+      ? 0
+      : Math.max(0, Math.min(100, Number(payload.xpAmount ?? 15)));
+
+    const idempotencyKey =
+      payload.idempotencyKey ||
+      `${eventType.toLowerCase()}:${userId}:${featureType.toLowerCase()}:${entityId}`;
+
+    const compactMeta = JSON.stringify({
+      v: '2.0',
+      ...(payload.topicId ? { topicId: payload.topicId } : {}),
+      ...(payload.metadata || {}),
+    }).slice(0, 190);
+
+    try {
+      const created = await this.prisma.xpTransaction.create({
+        data: {
+          userId,
+          amount: xpAmount,
+          eventType,
+          sourceType: featureType,
+          sourceId: entityId,
+          idempotencyKey,
+          policyVersion: compactMeta,
+        },
+      });
+
+      return {
+        recorded: true,
+        duplicate: false,
+        eventId: created.id,
+        xpAwarded: created.amount,
+        timestamp: created.createdAt.toISOString(),
+      };
+    } catch {
+      return {
+        recorded: false,
+        duplicate: true,
+        eventId: null,
+        xpAwarded: 0,
+        timestamp: new Date().toISOString(),
+      };
+    }
+  }
+
+  async getStudentPracticeCompletions(userId: string) {
+    const events = await this.prisma.xpTransaction.findMany({
+      where: {
+        userId,
+        sourceType: { in: ['CORE_CS', 'CORE_TOPIC', 'CORE_QUESTION', 'SYSTEM_DESIGN', 'DEVELOPMENT'] },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const coreCompletedIds = Array.from(
+      new Set(
+        events
+          .filter(
+            (e) =>
+              (e.sourceType === 'CORE_CS' ||
+                e.sourceType === 'CORE_TOPIC' ||
+                e.sourceType === 'CORE_QUESTION') &&
+              e.eventType !== 'QUESTION_OPENED' &&
+              e.eventType !== 'TOPIC_STARTED' &&
+              e.eventType !== 'CORE_QUIZ_FAILED',
+          )
+          .map((e) => e.sourceId),
+      ),
+    );
+
+    const systemDesignCompletedIds = Array.from(
+      new Set(
+        events
+          .filter(
+            (e) =>
+              e.sourceType === 'SYSTEM_DESIGN' &&
+              e.eventType !== 'QUESTION_OPENED' &&
+              e.eventType !== 'TOPIC_STARTED',
+          )
+          .map((e) => e.sourceId),
+      ),
+    );
+
+    const devCompletedIds = Array.from(
+      new Set(
+        events
+          .filter(
+            (e) =>
+              e.sourceType === 'DEVELOPMENT' &&
+              e.eventType !== 'QUESTION_OPENED' &&
+              e.eventType !== 'TOPIC_STARTED',
+          )
+          .map((e) => e.sourceId),
+      ),
+    );
+
+    return {
+      coreCompletedIds,
+      systemDesignCompletedIds,
+      devCompletedIds,
+    };
+  }
 }
 

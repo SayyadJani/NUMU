@@ -14,6 +14,45 @@ import { Type } from 'class-transformer';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { ContentStatus } from '@prisma/client';
 
+export class McqQuestionItemDto {
+  @ApiPropertyOptional({ description: 'Unique MCQ ID' })
+  @IsOptional()
+  @IsString()
+  id?: string;
+
+  @ApiProperty({ description: 'MCQ question prompt' })
+  @IsString()
+  prompt!: string;
+
+  @ApiProperty({ description: 'Answer choices', type: [String] })
+  @IsArray()
+  @IsString({ each: true })
+  options!: string[];
+
+  @ApiProperty({ description: '0-based index of the correct option' })
+  @Type(() => Number)
+  @IsInt()
+  @Min(0)
+  correctIndex!: number;
+
+  @ApiPropertyOptional({ description: 'Marks for this MCQ', default: 5 })
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @IsOptional()
+  marks?: number;
+
+  @ApiPropertyOptional({ description: 'Explanation shown after submission' })
+  @IsOptional()
+  @IsString()
+  explanation?: string;
+
+  @ApiPropertyOptional({ description: 'Topic tag' })
+  @IsOptional()
+  @IsString()
+  topic?: string;
+}
+
 export class TestQuestionItemDto {
   @ApiProperty({ description: 'Problem ID or slug' })
   @IsString()
@@ -132,4 +171,19 @@ export class CreateTestDto {
   @ValidateNested({ each: true })
   @Type(() => TestQuestionItemDto)
   questions?: TestQuestionItemDto[];
+
+  @ApiPropertyOptional({ description: 'Assessment format: CODING, MCQ, or HYBRID', default: 'CODING' })
+  @IsOptional()
+  @IsString()
+  testType?: 'CODING' | 'MCQ' | 'HYBRID';
+
+  @ApiPropertyOptional({
+    description: 'MCQ / Objective questions included in HYBRID or MCQ tests',
+    type: [McqQuestionItemDto],
+  })
+  @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => McqQuestionItemDto)
+  mcqQuestions?: McqQuestionItemDto[];
 }

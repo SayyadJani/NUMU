@@ -74,7 +74,7 @@ export class ProfilesController {
       ]);
     };
 
-    const [overview, topicProgress, activity, badges, history, userAttemptsRaw, totalPublishedTestsRaw] =
+    const [overview, topicProgress, activity, badges, history, userAttemptsRaw, publishedTestsRaw] =
       await Promise.all([
         withTimeout(this.progressService.getOverview(user.id).catch(() => null), 2500, null),
         withTimeout(this.progressService.getTopicProgress(user.id).catch(() => null), 2500, null),
@@ -91,6 +91,10 @@ export class ProfilesController {
                   title: true,
                   slug: true,
                   weekNumber: true,
+                  startTime: true,
+                  endTime: true,
+                  totalMarks: true,
+                  status: true,
                   createdAt: true,
                 },
               },
@@ -101,11 +105,22 @@ export class ProfilesController {
           []
         ),
         withTimeout(
-          this.prisma.test.count({
+          this.prisma.test.findMany({
             where: { status: 'PUBLISHED' },
-          }).catch(() => 0),
+            select: {
+              id: true,
+              title: true,
+              slug: true,
+              weekNumber: true,
+              startTime: true,
+              endTime: true,
+              totalMarks: true,
+              createdAt: true,
+            },
+            orderBy: { createdAt: 'desc' },
+          }).catch(() => []),
           1500,
-          0
+          []
         ),
       ]);
 
@@ -148,35 +163,91 @@ export class ProfilesController {
     const contestRating = Math.max(1200, 1200 + problemsSolved * 60 + Math.min(150, totalSubmissions * 4) + dayStreak * 15);
 
     const userAttempts = Array.isArray(userAttemptsRaw) ? userAttemptsRaw : [];
-    const totalPublishedTests = typeof totalPublishedTestsRaw === 'number' ? totalPublishedTestsRaw : 0;
+    const publishedTests = Array.isArray(publishedTestsRaw) ? publishedTestsRaw : [];
+    const attemptByTestId = new Map(userAttempts.map((a) => [a.testId, a]));
+    const nowTs = Date.now();
+    const userCreatedAtTs = user.createdAt ? new Date(user.createdAt).getTime() : 0;
 
-    const testsAttended = userAttempts.filter(
-      (a) => a.status === 'SUBMITTED' || a.status === 'EXPIRED',
-    ).length;
-    const totalTestsConducted = Math.max(testsAttended, totalPublishedTests);
-    const testsMissed = Math.max(0, totalTestsConducted - testsAttended);
+    // Authoritative test attendance & missed calculation:
+    // - Exclude DRAFT / unpublished tests unless student has an actual attempt
+    // - Exclude tests that ended before the student registered
+    // - Only mark a test MISSED if its endTime has passed and no attempt was started
+    const allEligibleTestsMap = new Map<string, any>();
+    for (const t of publishedTests) {
+      const endTs = t.endTime ? new Date(t.endTime).getTime() : null;
+      if (endTs !== null && userCreatedAtTs > 0 && endTs < userCreatedAtTs && !attemptByTestId.has(t.id)) {
+        continue; // Test concluded before student joined NUMU
+      }
+      allEligibleTestsMap.set(t.id, t);
+    }
+    for (const att of userAttempts) {
+      if (att.test && !allEligibleTestsMap.has(att.testId)) {
+        allEligibleTestsMap.set(att.testId, att.test);
+      }
+    }
 
-    // Map genuine test attempts to results log (empty for new users)
-    const conductedTests = userAttempts.map((attempt) => ({
-      id: attempt.testId || attempt.id,
-      testName: attempt.test?.title ?? `Weekly Assessment ${attempt.test?.weekNumber ? `#${attempt.test.weekNumber}` : ''}`.trim(),
-      type: attempt.test?.weekNumber ? 'Weekly' : 'Assessment',
-      status: attempt.status === 'SUBMITTED' ? 'ATTENDED' : 'MISSED',
-      date: new Date(attempt.createdAt).toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      }),
-      score: attempt.score ?? 0,
-      accuracy: Math.round(attempt.percentage ?? 0),
-      rank: null,
-      ratingChange: attempt.passed ? 15 : 0,
-      timeSpent:
-        attempt.submittedAt && attempt.startedAt
-          ? `${Math.max(1, Math.round((new Date(attempt.submittedAt).getTime() - new Date(attempt.startedAt).getTime()) / 60000))} mins`
-          : '—',
-      topic: 'Comprehensive Assessment',
-    }));
+    let testsAttended = 0;
+    let testsCompleted = 0;
+    let testsMissed = 0;
+    const conductedTests: any[] = [];
+
+    for (const [testId, test] of allEligibleTestsMap.entries()) {
+      const attempt = attemptByTestId.get(testId);
+      const endTs = test.endTime ? new Date(test.endTime).getTime() : null;
+      const startTs = test.startTime ? new Date(test.startTime).getTime() : null;
+
+      if (attempt) {
+        testsAttended++;
+        const isCompleted = attempt.status === 'SUBMITTED';
+        if (isCompleted) testsCompleted++;
+
+        conductedTests.push({
+          id: testId,
+          testName: test.title ?? `Weekly Assessment ${test.weekNumber ? `#${test.weekNumber}` : ''}`.trim(),
+          type: test.weekNumber ? 'Weekly' : 'Assessment',
+          status: isCompleted ? 'ATTENDED' : 'INCOMPLETE',
+          date: new Date(attempt.startedAt || attempt.createdAt).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          }),
+          score: attempt.score ?? 0,
+          accuracy: Math.round(attempt.percentage ?? 0),
+          rank: null,
+          ratingChange: attempt.passed ? 15 : 0,
+          timeSpent:
+            attempt.submittedAt && attempt.startedAt
+              ? `${Math.max(1, Math.round((new Date(attempt.submittedAt).getTime() - new Date(attempt.startedAt).getTime()) / 60000))} mins`
+              : '—',
+          topic: 'Comprehensive Assessment',
+        });
+      } else if (endTs !== null && endTs < nowTs) {
+        // Deadline passed without any attempt -> genuinely MISSED
+        testsMissed++;
+        conductedTests.push({
+          id: testId,
+          testName: test.title ?? `Weekly Assessment ${test.weekNumber ? `#${test.weekNumber}` : ''}`.trim(),
+          type: test.weekNumber ? 'Weekly' : 'Assessment',
+          status: 'MISSED',
+          date: new Date(test.endTime).toLocaleDateString('en-US', {
+            month: 'short',
+            day: 'numeric',
+            year: 'numeric',
+          }),
+          score: 0,
+          accuracy: 0,
+          rank: null,
+          ratingChange: 0,
+          timeSpent: '—',
+          topic: 'Comprehensive Assessment',
+        });
+      } else if (startTs !== null && startTs > nowTs) {
+        // Upcoming scheduled test: neither attended nor missed yet
+        continue;
+      }
+    }
+
+    const totalTestsConducted = testsAttended + testsMissed;
 
     return {
       ...user,
@@ -194,7 +265,7 @@ export class ProfilesController {
         totalTestsConducted,
         testsAttended,
         testsMissed,
-        testsCompleted: testsAttended,
+        testsCompleted,
         projectsCompleted: 0,
         globalRank,
       },
