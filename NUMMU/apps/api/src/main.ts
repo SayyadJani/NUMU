@@ -2,12 +2,18 @@ import { NestFactory } from '@nestjs/core';
 import { ValidationPipe, Logger } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import cookieParser from 'cookie-parser';
+import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 import { AppModule } from './app.module';
 
+// Hot-reload notice: Prisma Client generated with Problem.isTestOnly & Problem.testTag
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const logger = new Logger('Bootstrap');
+
+  // Allow larger payloads (up to 15MB) for bulk JSON & base64 DOCX/DOC/PDF document uploads
+  app.use(json({ limit: '15mb' }));
+  app.use(urlencoded({ limit: '15mb', extended: true }));
 
   // Security Headers via Helmet (disabling CSP for Swagger UI compatibility)
   app.use(
@@ -49,7 +55,7 @@ async function bootstrap() {
     origin: allowedOrigins,
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'Accept', 'X-Requested-With', 'X-Numu-App'],
   });
 
   // CSRF Defense-in-Depth: Validate Origin, Referer, and Sec-Fetch-Site on state-changing requests
@@ -161,8 +167,29 @@ async function bootstrap() {
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api/docs', app, document);
 
+  // Enable graceful shutdown hooks so old watchers release port 4000 cleanly on hot-reload
+  app.enableShutdownHooks();
+
   const port = process.env['PORT'] ? parseInt(process.env['PORT'], 10) : 4000;
-  await app.listen(port);
+
+  // Retry binding to port 4000 (handles Windows watch-mode socket release race condition)
+  const maxListenRetries = 6;
+  for (let attempt = 1; attempt <= maxListenRetries; attempt++) {
+    try {
+      await app.listen(port);
+      break;
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'EADDRINUSE' && attempt < maxListenRetries) {
+        logger.warn(
+          `Port ${port} is still releasing from previous instance (attempt ${attempt}/${maxListenRetries}). Retrying in 1.2s...`,
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        continue;
+      }
+      throw err;
+    }
+  }
 
   logger.log(`🚀 NUMU API is running on: http://localhost:${port}/api/v1`);
   logger.log(`📖 Swagger API documentation: http://localhost:${port}/api/docs`);

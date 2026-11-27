@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { SystemDesignPageSkeleton } from '@/components/practice/practice-skeletons';
 import {
   ChevronRight,
@@ -29,11 +30,16 @@ import {
 import { practiceService } from '@/services';
 import {
   SD_DIFF_CLS,
+  SD_STORAGE_KEY,
   SYSTEM_DESIGN_TOPICS,
+  categoryToSlug,
+  mapBackendCategoryToLabel,
   getQuestionBlueprint,
   type SystemDesignQuestion,
   type SystemDesignTopic,
 } from '@/lib/data/system-design-data';
+
+type NextLinkHref = React.ComponentProps<typeof Link>['href'];
 
 function DonutRing({ solved, total }: { solved: number; total: number }) {
   const pct = total > 0 ? Math.min(100, Math.round((solved / total) * 100)) : 0;
@@ -63,6 +69,7 @@ function DonutRing({ solved, total }: { solved: number; total: number }) {
 }
 
 export default function SystemDesignPage() {
+  const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [topics, setTopics] = useState<SystemDesignTopic[]>(SYSTEM_DESIGN_TOPICS);
   const [selectedCategory, setSelectedCategory] = useState<'All' | SystemDesignTopic['category']>('All');
@@ -93,7 +100,7 @@ export default function SystemDesignPage() {
           id: t.id,
           slug: t.slug,
           name: t.name || t.title,
-          category: (t.category as any) || 'Fundamentals',
+          category: mapBackendCategoryToLabel(t.category),
           questions: (t.questions || []).map((q: any) => ({
             id: q.id,
             title: q.title,
@@ -101,6 +108,8 @@ export default function SystemDesignPage() {
               q.difficulty === 'HARD' ? 'Hard' : q.difficulty === 'EASY' ? 'Easy' : 'Medium',
             completed: false,
             duration: q.duration || '20 min',
+            architectureUrl: q.architectureUrl || undefined,
+            editorial: q.editorial || undefined,
           })),
         }));
         setTopics(mappedTopics);
@@ -366,13 +375,13 @@ export default function SystemDesignPage() {
             </div>
 
             <div className="flex items-center gap-2.5 mt-4">
-              <a
-                href="#sysdesign-curriculum"
+              <Link
+                href={"/dashboard/system-design/fundamentals?q=q1" as NextLinkHref}
                 className="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold rounded-xl transition-all shadow-lg shadow-emerald-950/40 whitespace-nowrap"
               >
-                <span>Start Designing</span>
+                <span>Open Tutorial</span>
                 <ArrowRight className="w-3.5 h-3.5 shrink-0" />
-              </a>
+              </Link>
               <button
                 type="button"
                 onClick={() => {
@@ -544,14 +553,14 @@ export default function SystemDesignPage() {
           const IconComponent = card.icon;
           const isSelected = selectedCategory === card.cat;
           return (
-            <button
-              key={card.cat}
-              type="button"
-              onClick={() => handleCategoryCardClick(card.cat)}
-              className={`text-left bg-white rounded-2xl border p-4 shadow-xs flex flex-col justify-between transition-all cursor-pointer relative overflow-hidden group ${
-                isSelected ? card.accentBorder : `border-slate-200/80 ${card.hoverBorder}`
-              }`}
-            >
+              <button
+                key={card.cat}
+                type="button"
+                onClick={() => router.push(`/dashboard/system-design/${categoryToSlug(card.cat)}` as any)}
+                className={`text-left bg-white rounded-2xl border p-4 shadow-xs flex flex-col justify-between transition-all cursor-pointer relative overflow-hidden group ${
+                  isSelected ? card.accentBorder : `border-slate-200/80 ${card.hoverBorder}`
+                }`}
+              >
               <div className={`absolute top-0 left-0 right-0 h-1 bg-gradient-to-r ${card.topStrip}`} />
 
               <div>
@@ -787,13 +796,12 @@ export default function SystemDesignPage() {
                                   )}
                                 </button>
                                 <div className="min-w-0">
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleBlueprint(q.id)}
-                                    className="text-left text-xs sm:text-sm font-bold text-slate-800 hover:text-emerald-700 transition-colors cursor-pointer"
+                                  <Link
+                                    href={`/dashboard/system-design/${categoryToSlug(topic.category)}?q=${encodeURIComponent(q.id)}` as NextLinkHref}
+                                    className="text-left text-xs sm:text-sm font-bold text-slate-800 hover:text-emerald-700 transition-colors cursor-pointer block"
                                   >
                                     {q.title}
-                                  </button>
+                                  </Link>
                                   <div className="flex items-center gap-1.5 flex-wrap mt-1">
                                     {bp.tags.map((tag) => (
                                       <span
@@ -853,17 +861,13 @@ export default function SystemDesignPage() {
                                   {q.difficulty}
                                 </span>
 
-                                <button
-                                  type="button"
-                                  onClick={() => toggleQuestionComplete(topic.id, q.id)}
-                                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                                    q.completed
-                                      ? 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'
-                                      : 'bg-[#0b5c39] text-white hover:bg-[#08482c]'
-                                  }`}
+                                <Link
+                                  href={`/dashboard/system-design/${categoryToSlug(topic.category)}?q=${encodeURIComponent(q.id)}` as NextLinkHref}
+                                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#0b5c39] hover:bg-[#08482c] text-white text-xs font-bold transition-colors whitespace-nowrap"
                                 >
-                                  {q.completed ? 'Completed ✓' : 'Mark Done'}
-                                </button>
+                                  <BookOpen className="w-3.5 h-3.5" />
+                                  <span>Read Tutorial</span>
+                                </Link>
                               </div>
                             </div>
 

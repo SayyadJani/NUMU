@@ -1,6 +1,5 @@
 export * from './button';
 export * from './badge';
-export * from './card';
 export * from './stat-card';
 export * from './page-header';
 export * from './input';
@@ -10,4 +9,4 @@ export * from './empty-state';
 export * from './loading-state';
 export * from './logo';
 export * from './icons';
-export * from './action-pill-buttons';
+export * from './character-avatar';

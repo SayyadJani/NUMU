@@ -11,6 +11,8 @@ export interface SystemDesignQuestion {
   difficulty: 'Easy' | 'Medium' | 'Hard';
   completed: boolean;
   duration: string;
+  architectureUrl?: string | undefined;
+  editorial?: string | undefined;
 }
 
 export interface SystemDesignTopic {
@@ -21,11 +23,83 @@ export interface SystemDesignTopic {
   questions: SystemDesignQuestion[];
 }
 
+export interface SystemDesignQuizMcq {
+  id: string;
+  question: string;
+  options: [string, string, string, string] | string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface SystemDesignCodeSnippet {
+  title: string;
+  language: string;
+  code: string;
+  output?: string | undefined;
+}
+
+export interface SystemDesignComparisonTable {
+  title: string;
+  headers: string[];
+  rows: string[][];
+}
+
 export interface SystemDesignBlueprint {
   tags: string[];
   summary: string;
+  detailedExplanation: string[];
   keyPoints: string[];
   tradeOffTip: string;
+  comparisonTable: SystemDesignComparisonTable;
+  codeSnippet: SystemDesignCodeSnippet;
+  quizQuestions: SystemDesignQuizMcq[];
+}
+
+export type SystemDesignCategorySlug = 'fundamentals' | 'hld' | 'lld' | 'case-studies';
+
+export const SD_STORAGE_KEY = 'numu_system_design_topics_v2';
+
+export const SD_CATEGORY_META: Record<
+  SystemDesignCategorySlug,
+  { slug: SystemDesignCategorySlug; category: SystemDesignTopic['category']; label: string }
+> = {
+  fundamentals: {
+    slug: 'fundamentals',
+    category: 'Fundamentals',
+    label: 'Scale & Fundamentals',
+  },
+  hld: {
+    slug: 'hld',
+    category: 'HLD',
+    label: 'High-Level Design (HLD)',
+  },
+  lld: {
+    slug: 'lld',
+    category: 'LLD',
+    label: 'Low-Level Design (LLD)',
+  },
+  'case-studies': {
+    slug: 'case-studies',
+    category: 'Case Studies',
+    label: 'Production Case Studies',
+  },
+};
+
+export function categoryToSlug(cat: SystemDesignTopic['category']): SystemDesignCategorySlug {
+  if (cat === 'HLD') return 'hld';
+  if (cat === 'LLD') return 'lld';
+  if (cat === 'Case Studies') return 'case-studies';
+  return 'fundamentals';
+}
+
+export function slugToCategory(slug: string): SystemDesignTopic['category'] {
+  const clean = slug.toLowerCase();
+  if (clean === 'hld') return 'HLD';
+  if (clean === 'lld') return 'LLD';
+  if (clean === 'case-studies' || clean === 'casestudies' || clean === 'case_studies') {
+    return 'Case Studies';
+  }
+  return 'Fundamentals';
 }
 
 export const SD_DIFF_CLS: Record<string, string> = {
@@ -34,7 +108,10 @@ export const SD_DIFF_CLS: Record<string, string> = {
   Hard: 'text-red-600 bg-red-50 border-red-200',
 };
 
-export const SD_BLUEPRINTS: Record<string, SystemDesignBlueprint> = {
+export const SD_BLUEPRINTS: Record<
+  string,
+  Pick<SystemDesignBlueprint, 'tags' | 'summary' | 'keyPoints' | 'tradeOffTip'>
+> = {
   q1: {
     tags: ['Stateless Tier', 'Auto-Scaling', 'Shared-Nothing'],
     summary:
@@ -262,21 +339,183 @@ export const SYSTEM_DESIGN_TOPICS: SystemDesignTopic[] = [
   },
 ];
 
+export function buildDefaultSystemDesignQuiz(title: string, summary: string, keyPoints: string[]): SystemDesignQuizMcq[] {
+  const p0 = keyPoints[0] || `Isolate stateless services and partition state cleanly for ${title}.`;
+  const p1 = keyPoints[1] || `Eliminate single points of failure with multi-AZ replication and health checks.`;
+  return [
+    {
+      id: `${title}-sdq1`,
+      question: `What is the primary architectural objective of ${title}?`,
+      options: [
+        summary.slice(0, 140),
+        'Store all production traffic in a single unindexed local CSV file',
+        'Disable replication and rely on manual restarts during peak load',
+        'Force all microservices to share a single synchronous global lock',
+      ],
+      correctIndex: 0,
+      explanation: summary,
+    },
+    {
+      id: `${title}-sdq2`,
+      question: `Which design rule is essential when implementing ${title} in production?`,
+      options: [
+        'Hardcode server IP addresses inside client mobile apps',
+        p0,
+        'Run all background jobs synchronously on the main UI thread',
+        'Bypass load balancers and connect clients directly to database replicas',
+      ],
+      correctIndex: 1,
+      explanation: p0,
+    },
+    {
+      id: `${title}-sdq3`,
+      question: `How does a Staff-level architecture ensure fault tolerance for ${title}?`,
+      options: [
+        'Ignore network timeouts and retry infinitely without backoff',
+        'Drop all failed requests silently without logging or DLQs',
+        p1,
+        'Use a single database instance with no backups',
+      ],
+      correctIndex: 2,
+      explanation: p1,
+    },
+    {
+      id: `${title}-sdq4`,
+      question: `When capacity-planning ${title}, which metric combination should be estimated first?`,
+      options: [
+        'Read/Write QPS, peak traffic multiplier, p99 latency SLA, and 5-year storage growth',
+        'Only the CSS bundle size of the landing page',
+        'Number of local git branches on developer laptops',
+        'Font family used in the admin dashboard',
+      ],
+      correctIndex: 0,
+      explanation:
+        'Back-of-the-envelope capacity planning always starts with Read/Write QPS, peak traffic factor, latency SLAs, and storage/bandwidth growth.',
+    },
+  ];
+}
+
+export function mapBackendCategoryToLabel(rawCat?: string): SystemDesignTopic['category'] {
+  const upper = (rawCat || '').toUpperCase().replace(/\s+/g, '_');
+  if (upper === 'HLD') return 'HLD';
+  if (upper === 'LLD') return 'LLD';
+  if (upper === 'CASE_STUDIES' || upper === 'CASESTUDIES') return 'Case Studies';
+  if (rawCat === 'Case Studies') return 'Case Studies';
+  return 'Fundamentals';
+}
+
 export function getQuestionBlueprint(
   q: SystemDesignQuestion,
   idx: number,
 ): SystemDesignBlueprint {
+  let parsedEditorial: Partial<SystemDesignBlueprint> | null = null;
+  if (q.editorial && q.editorial.trim()) {
+    try {
+      const raw = JSON.parse(q.editorial);
+      if (raw && typeof raw === 'object') {
+        parsedEditorial = raw;
+      }
+    } catch {
+      parsedEditorial = {
+        summary: q.editorial.trim(),
+      };
+    }
+  }
+
   const preset = SD_BLUEPRINTS[q.id];
-  if (preset) return preset;
-  return {
-    tags: ['Architecture', q.difficulty, `Design #${idx + 1}`],
-    summary: `Production system design blueprint for ${q.title} covering capacity estimation, data partitioning, high availability, and bottleneck mitigation.`,
-    keyPoints: [
+  const baseSummary =
+    parsedEditorial?.summary ||
+    preset?.summary ||
+    `Production system design blueprint for ${q.title} covering capacity estimation, data partitioning, high availability, and bottleneck mitigation.`;
+  const basePoints =
+    (Array.isArray(parsedEditorial?.keyPoints) && parsedEditorial!.keyPoints.length > 0
+      ? parsedEditorial!.keyPoints
+      : preset?.keyPoints) || [
       'Define functional & non-functional SLAs (p99 latency, availability 99.99%, QPS & storage growth over 5 years).',
       'Decouple stateless API gateways, distributed caches (Redis), message brokers (Kafka), and sharded persistence.',
       'Identify single points of failure (SPOFs) and mitigate with multi-AZ replication, circuit breakers, and rate limiting.',
-    ],
-    tradeOffTip:
-      'Always drive the conversation proactively: Requirements -> Back-of-Envelope Math -> High-Level Diagram -> Deep Dive Trade-Offs.',
+    ];
+  const baseTip =
+    parsedEditorial?.tradeOffTip ||
+    preset?.tradeOffTip ||
+    'Always drive the conversation proactively: Requirements -> Back-of-Envelope Math -> High-Level Diagram -> Deep Dive Trade-Offs.';
+  const baseTags =
+    (Array.isArray(parsedEditorial?.tags) && parsedEditorial!.tags.length > 0
+      ? parsedEditorial!.tags
+      : preset?.tags) || ['Architecture', q.difficulty, `Design #${idx + 1}`];
+
+  const customDetailed =
+    Array.isArray(parsedEditorial?.detailedExplanation) &&
+    parsedEditorial!.detailedExplanation.length > 0
+      ? parsedEditorial!.detailedExplanation
+      : [
+          baseSummary,
+          `In production distributed systems, ${q.title} requires balancing latency, throughput, fault isolation, and operational complexity. Engineers must evaluate how the system behaves under 10x traffic spikes, node failures, and network partitions.`,
+          basePoints.join(' '),
+        ];
+
+  const customTable =
+    parsedEditorial?.comparisonTable &&
+    Array.isArray(parsedEditorial.comparisonTable.headers) &&
+    parsedEditorial.comparisonTable.headers.length > 0
+      ? parsedEditorial.comparisonTable
+      : {
+          title: `Architecture Comparison & Trade-Off Matrix — ${q.title}`,
+          headers: ['Architecture Dimension', 'Naive / Anti-Pattern Approach', 'Production Scalable Pattern'],
+          rows: [
+            ['State & Compute Tier', 'Sticky local in-memory sessions on a single VM', 'Stateless horizontal workers + Redis / JWT session offload'],
+            ['Data Partitioning & Caching', 'Unindexed direct DB queries on every read', 'Cache-Aside with Redis + Consistent Hashing / Sharded Storage'],
+            ['Fault Tolerance & Retries', 'Synchronous blocking calls with no timeout', 'Idempotent consumers + Exponential Backoff + Dead Letter Queue'],
+            ['Observability & SLAs', 'No p99 latency tracking or circuit breaker', 'OpenTelemetry tracing + Rate Limiting + Multi-AZ Failover'],
+          ],
+        };
+
+  const customSnippet =
+    parsedEditorial?.codeSnippet && parsedEditorial.codeSnippet.code
+      ? parsedEditorial.codeSnippet
+      : {
+          title: `Production Architecture Blueprint & Config — ${q.title}`,
+          language: 'typescript',
+          code: `// Architecture Blueprint: ${q.title}
+// Key Focus: ${baseTags.join(' • ')}
+
+export interface CapacityPlan {
+  dailyActiveUsers: number;
+  readQps: number;
+  writeQps: number;
+  peakMultiplier: number;
+  p99LatencyTargetMs: number;
+}
+
+export function computeClusterSizing(plan: CapacityPlan) {
+  const peakReadQps = plan.readQps * plan.peakMultiplier;
+  const peakWriteQps = plan.writeQps * plan.peakMultiplier;
+  const cacheHitRatio = 0.85; // 85% offloaded via Redis cluster
+  const dbReadQps = Math.ceil(peakReadQps * (1 - cacheHitRatio));
+
+  return {
+    statelessApiReplicas: Math.max(3, Math.ceil(peakReadQps / 2500)),
+    redisClusterShards: Math.max(2, Math.ceil(peakReadQps / 50000)),
+    dbReadReplicas: Math.max(2, Math.ceil(dbReadQps / 4000)),
+    dbWriteShards: Math.max(1, Math.ceil(peakWriteQps / 2000)),
+  };
+}`,
+          output: `Cluster Sizing Verified -> Stateless Replicas: 6 | Redis Shards: 2 | DB Read Replicas: 3 | p99 < 25ms`,
+        };
+
+  const customQuiz =
+    Array.isArray(parsedEditorial?.quizQuestions) && parsedEditorial!.quizQuestions.length > 0
+      ? parsedEditorial!.quizQuestions
+      : buildDefaultSystemDesignQuiz(q.title, baseSummary, basePoints);
+
+  return {
+    tags: baseTags,
+    summary: baseSummary,
+    detailedExplanation: customDetailed,
+    keyPoints: basePoints,
+    tradeOffTip: baseTip,
+    comparisonTable: customTable,
+    codeSnippet: customSnippet,
+    quizQuestions: customQuiz,
   };
 }

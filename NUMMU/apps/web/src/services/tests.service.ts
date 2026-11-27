@@ -3,7 +3,7 @@
  * Fully functional API client connecting to NestJS TestsModule endpoints.
  */
 
-import { apiClient } from '@/lib/api/api-client';
+import { apiClient, ApiClient } from '@/lib/api/api-client';
 import type {
   TestItem,
   TestStatus,
@@ -15,6 +15,12 @@ import type {
   QuestionSubmissionResult,
   FinalizeTestResult,
 } from '@/types/tests';
+
+const directExecutionClient =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? new ApiClient('http://localhost:4000/api/v1')
+    : apiClient;
 
 export class TestsApiService {
   /**
@@ -49,14 +55,18 @@ export class TestsApiService {
    * Run code against sample test cases via Judge0.
    */
   async runCode(slug: string, payload: RunTestCodePayload): Promise<any> {
-    return apiClient.post<any>(`/tests/${slug}/attempt/run`, payload);
+    return directExecutionClient.post<any>(`/tests/${slug}/attempt/run`, payload, { timeoutMs: 90000 });
   }
 
   /**
    * Submit single question answer for evaluation against all test cases.
    */
   async submitQuestion(slug: string, payload: SubmitQuestionPayload): Promise<QuestionSubmissionResult> {
-    return apiClient.post<QuestionSubmissionResult>(`/tests/${slug}/attempt/submit-question`, payload);
+    return directExecutionClient.post<QuestionSubmissionResult>(
+      `/tests/${slug}/attempt/submit-question`,
+      payload,
+      { timeoutMs: 90000 },
+    );
   }
 
   /**

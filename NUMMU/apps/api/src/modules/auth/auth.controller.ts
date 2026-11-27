@@ -37,7 +37,7 @@ import {
 @ApiTags('Auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(private readonly authService: AuthService) { }
 
   @Public()
   @Post('register')
@@ -210,11 +210,36 @@ export class AuthController {
   @ApiResponse({ status: 200, description: 'Current authenticated user profile' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
   async me(@CurrentUser() user: AuthenticatedUser) {
-    const fullUser = await this.authService.getMe(user.id);
-    return {
-      success: true,
-      data: fullUser,
-    };
+    try {
+      const fullUser = await this.authService.getMe(user.id);
+      return {
+        success: true,
+        data: fullUser,
+      };
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      const msg = String((err as Error)?.message || '');
+      if (
+        (code && ['P1001', 'P1002', 'P1008', 'P1017', 'P2024'].includes(code)) ||
+        msg.includes("Can't reach database server")
+      ) {
+        return {
+          success: true,
+          data: {
+            id: user.id,
+            email: user.email,
+            username: user.username,
+            name: user.name,
+            role: user.role,
+            isActive: user.isActive,
+            isEmailVerified: user.isEmailVerified,
+            createdAt: new Date(),
+            profile: null,
+          },
+        };
+      }
+      throw err;
+    }
   }
 
   @Public()

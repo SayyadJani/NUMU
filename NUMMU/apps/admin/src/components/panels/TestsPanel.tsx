@@ -25,7 +25,10 @@ import {
   Calculator,
   Sparkles,
   ListChecks,
+  UserCheck,
 } from 'lucide-react';
+import { ReassignStudentTestModal } from './tests/ReassignStudentTestModal';
+import { TestDetailsFullPageView } from './tests/TestDetailsFullPageView';
 import {
   adminApi,
   downloadCsv,
@@ -117,6 +120,7 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
   const [form, setForm] = useState<TestFormState>(() => emptyTestForm());
   const [defaultQuestionMarks, setDefaultQuestionMarks] = useState<number>(20);
   const [bankSearch, setBankSearch] = useState('');
+  const [pickerSource, setPickerSource] = useState<'practice' | 'test'>('practice');
   const [saving, setSaving] = useState(false);
 
   // Attempts & Proctoring Inspector Modal
@@ -131,6 +135,20 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
   const [reassignMinutes, setReassignMinutes] = useState<number>(90);
   const [reassigning, setReassigning] = useState(false);
 
+  // Reassign by User ID / email
+  const [studentReassignOpen, setStudentReassignOpen] = useState(false);
+  const [studentReassignTestId, setStudentReassignTestId] = useState<string | undefined>(undefined);
+  const [studentReassignQuery, setStudentReassignQuery] = useState<string | undefined>(undefined);
+  const [attemptSearch, setAttemptSearch] = useState('');
+  const [detailsTest, setDetailsTest] = useState<AdminTestItem | null>(null);
+  const [detailsRefresh, setDetailsRefresh] = useState(0);
+
+  const openStudentReassign = (testId?: string | undefined, query?: string | undefined) => {
+    setStudentReassignTestId(testId);
+    setStudentReassignQuery(query);
+    setStudentReassignOpen(true);
+  };
+
   // Delete confirmation
   const [deleteTarget, setDeleteTarget] = useState<AdminTestItem | null>(null);
 
@@ -138,7 +156,9 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
     try {
       setLoading(true);
       const list = await adminApi.listTests();
-      setTests(Array.isArray(list) ? list : []);
+      const arr = Array.isArray(list) ? list : [];
+      setTests(arr);
+      setDetailsTest((prev) => (prev ? arr.find((t) => t.id === prev.id) || prev : null));
     } catch (err: any) {
       onNotify(err.message || 'Failed to load tests', 'error');
     } finally {
@@ -480,6 +500,7 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
   const openAttemptsInspector = async (test: AdminTestItem) => {
     setAttemptsTest(test);
     setSelectedAttemptAnswers(null);
+    setAttemptSearch('');
     try {
       setLoadingAttempts(true);
       const list = await adminApi.getTestAttempts(test.id);
@@ -554,30 +575,60 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
     return true;
   });
 
-  const availableProblems = allProblems.filter((p) => {
+  const matchingProblems = allProblems.filter((p) => {
     if (!bankSearch.trim()) return true;
     const q = bankSearch.toLowerCase();
-    return p.title.toLowerCase().includes(q) || p.slug.toLowerCase().includes(q);
+    return (
+      p.title.toLowerCase().includes(q) ||
+      p.slug.toLowerCase().includes(q) ||
+      (p.testTag || '').toLowerCase().includes(q)
+    );
   });
+  const practiceBankProblems = matchingProblems.filter((p) => !p.isTestOnly);
+  const testUploadedProblems = matchingProblems.filter((p) => Boolean(p.isTestOnly));
+  const availableProblems = pickerSource === 'test' ? testUploadedProblems : practiceBankProblems;
 
   const columns: ColumnDef<AdminTestItem>[] = [
     {
       key: 'title',
       header: 'Assessment',
       render: (row) => (
-        <div>
-          <div className="font-bold text-slate-900">
-            {row.weekNumber ? `Week ${row.weekNumber}: ` : ''}
-            {row.title}
-          </div>
-          <div className="text-[11px] text-slate-400 font-mono">/{row.slug}</div>
+        <div className="max-w-[270px]">
+          <button
+            type="button"
+            onClick={() => setDetailsTest(row)}
+            className="font-extrabold text-slate-900 hover:text-[#0b5c39] hover:underline text-left leading-snug cursor-pointer"
+            title="Click to open full-page live test monitor, proctoring details & reassign"
+          >
+            {row.weekNumber ? (
+              <span className="inline-block mr-1.5 px-1.5 py-0.5 rounded bg-emerald-50 text-[#0b5c39] border border-emerald-200 text-[10px] font-black uppercase align-middle">
+                W{row.weekNumber}
+              </span>
+            ) : null}
+            <span className="align-middle">{row.title}</span>
+          </button>
+          <div className="text-[11px] text-slate-400 font-mono truncate mt-0.5">/{row.slug}</div>
           {(row.startTime || row.endTime) && (
-            <div className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-              <Calendar className="w-2.5 h-2.5 text-emerald-600" />
-              <span>
-                {row.startTime ? new Date(row.startTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Immediate'}
+            <div className="inline-flex items-center gap-1 mt-1 text-[10px] font-semibold text-emerald-800 bg-emerald-50/80 px-2 py-0.5 rounded-md border border-emerald-200/80">
+              <Calendar className="w-2.5 h-2.5 text-emerald-600 shrink-0" />
+              <span className="truncate">
+                {row.startTime
+                  ? new Date(row.startTime).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : 'Immediate'}
                 {' → '}
-                {row.endTime ? new Date(row.endTime).toLocaleDateString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Open'}
+                {row.endTime
+                  ? new Date(row.endTime).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })
+                  : 'Open'}
               </span>
             </div>
           )}
@@ -586,57 +637,74 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
     },
     {
       key: 'format',
-      header: 'Format & Marks',
+      header: 'Format & Proctoring',
       render: (row) => (
-        <div>
-          <div className="font-semibold text-slate-800">
-            {row.questions?.length || 0} Questions • {row.totalMarks} Marks
+        <div className="space-y-1.5">
+          <div>
+            <div className="font-bold text-slate-800">
+              {row.totalQuestions || row.questions?.length || 0} Questions • {row.totalMarks} Marks
+            </div>
+            <div className="text-[11px] text-slate-500">
+              {row.durationMinutes} mins • {row.passPercentage}% pass mark
+            </div>
           </div>
-          <div className="text-[11px] text-slate-500">
-            {row.durationMinutes} mins • {row.passPercentage}% pass mark
+          <div className="flex flex-wrap items-center gap-1">
+            {row.requireFullscreen && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                <Maximize2 className="w-2.5 h-2.5" />
+                Fullscreen
+              </span>
+            )}
+            {(row.disableCopyPaste ?? true) && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold">
+                <ClipboardX className="w-2.5 h-2.5" />
+                No Copy
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+              <EyeOff className="w-2.5 h-2.5" />
+              Max {row.maxTabSwitches ?? 3} Tabs
+            </span>
           </div>
-        </div>
-      ),
-    },
-    {
-      key: 'proctoring',
-      header: 'Proctoring Rules',
-      render: (row) => (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {row.requireFullscreen && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
-              <Maximize2 className="w-2.5 h-2.5" />
-              Full Screen
-            </span>
-          )}
-          {(row.disableCopyPaste ?? true) && (
-            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-purple-50 text-purple-800 border border-purple-200 text-[10px] font-bold">
-              <ClipboardX className="w-2.5 h-2.5" />
-              No Copy-Paste
-            </span>
-          )}
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
-            <EyeOff className="w-2.5 h-2.5" />
-            Max {row.maxTabSwitches ?? 3} Switches
-          </span>
         </div>
       ),
     },
     {
       key: 'attempts',
-      header: 'Attempts & Violations',
-      render: (row) => (
-        <div>
-          <div className="font-semibold text-slate-800">
-            {row.completedAttempts}/{row.totalAttempts} Completed ({row.passRate}% Pass)
-          </div>
-          {row.autoSubmittedCount > 0 && (
-            <div className="text-[11px] font-bold text-rose-600">
-              {row.autoSubmittedCount} Auto-submitted (Tab violation)
+      header: 'Live Student Progress',
+      render: (row) => {
+        const ongoing =
+          row.ongoingAttempts ??
+          Math.max(0, (row.totalAttempts || 0) - (row.completedAttempts || 0) - (row.autoSubmittedCount || 0));
+        return (
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold ${
+                  ongoing > 0
+                    ? 'bg-sky-50 text-sky-700 border-sky-200'
+                    : 'bg-slate-50 text-slate-600 border-slate-200'
+                }`}
+              >
+                <span className={`w-1.5 h-1.5 rounded-full ${ongoing > 0 ? 'bg-sky-500 animate-pulse' : 'bg-slate-400'}`} />
+                {ongoing} Writing Now
+              </span>
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold">
+                {row.completedAttempts} Completed ({row.passRate}% Pass)
+              </span>
             </div>
-          )}
-        </div>
-      ),
+            {row.autoSubmittedCount > 0 ? (
+              <div className="text-[11px] font-bold text-rose-600">
+                {row.autoSubmittedCount} Auto-submitted (Tab violation)
+              </div>
+            ) : (
+              <div className="text-[11px] text-slate-400">
+                {row.totalAttempts} total attempt{row.totalAttempts === 1 ? '' : 's'} • Avg score {row.averageScore || 0} pts
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: 'status',
@@ -648,42 +716,59 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
       header: 'Actions',
       className: 'text-right',
       render: (row) => (
-        <div className="inline-flex items-center gap-1.5">
+        <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
           <Button
-            variant="secondary"
+            variant="primary"
             size="sm"
             icon={Users}
-            onClick={() => openAttemptsInspector(row)}
+            onClick={() => setDetailsTest(row)}
+            title="Open full-page live monitor, proctoring details, and student reassignment"
           >
-            Attempts ({row.totalAttempts})
+            Open ({row.totalAttempts})
           </Button>
           <Button
             variant="secondary"
             size="sm"
-            icon={Play}
-            onClick={() => window.open(`http://localhost:3000/dashboard/tests?test=${row.slug || row.id}&mode=preview`, '_blank')}
-            title="Trainer Sandbox Test Run: Preview and attempt this assessment live in student app"
-            className="text-emerald-700 hover:text-emerald-800 hover:bg-emerald-50 border-emerald-200"
+            icon={UserCheck}
+            onClick={() => openStudentReassign(row.id)}
+            title="Reassign this test to a student by User ID or email"
+            className="text-amber-700 hover:bg-amber-50 border-amber-200"
           >
-            Test Run
-          </Button>
-          <Button variant="secondary" size="sm" icon={Edit3} onClick={() => openEditModal(row)}>
-            Arrange / Edit
+            Reassign
           </Button>
           <Button
             variant="secondary"
+            size="sm"
+            icon={Edit3}
+            onClick={() => openEditModal(row)}
+            title="Arrange or edit test format & questions"
+          >
+            Edit
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={Play}
+            onClick={() =>
+              window.open(`http://localhost:3000/dashboard/tests?test=${row.slug || row.id}&mode=preview`, '_blank')
+            }
+            title="Trainer Sandbox Test Run: Preview this assessment live in student app"
+            className="text-emerald-700 hover:bg-emerald-50"
+          />
+          <Button
+            variant="ghost"
             size="sm"
             icon={Copy}
             onClick={() => handleDuplicateTest(row)}
             title="Duplicate test format & questions"
-          >
-            Duplicate
-          </Button>
+            className="text-slate-600 hover:bg-slate-100"
+          />
           <Button
             variant="ghost"
             size="sm"
             icon={Trash2}
             onClick={() => setDeleteTarget(row)}
+            title="Delete test"
             className="text-rose-600 hover:bg-rose-50"
           />
         </div>
@@ -701,80 +786,99 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
 
   return (
     <div className="space-y-5">
-      <PageHeader
-        badge="Proctored Exam Engine"
-        icon={ShieldCheck}
-        title="Tests & Assessment Format Composer"
-        subtitle="Arrange test question order, customize per-question marks, configure fullscreen & copy-paste proctoring, and audit student attempts"
-        actions={
-          <>
-            <Button variant="secondary" icon={Download} onClick={handleExportTestsCsv}>
-              Export CSV
-            </Button>
-            <Button icon={Plus} onClick={openCreateModal}>
-              Create &amp; Arrange Test
-            </Button>
-          </>
-        }
-      />
+      {detailsTest ? (
+        <TestDetailsFullPageView
+          test={detailsTest}
+          onBack={() => setDetailsTest(null)}
+          onNotify={onNotify}
+          onOpenReassign={(testId, query) => openStudentReassign(testId, query)}
+          onEditTest={(t) => openEditModal(t)}
+          onDuplicateTest={(t) => void handleDuplicateTest(t)}
+          onChanged={loadTests}
+          refreshSignal={detailsRefresh}
+        />
+      ) : (
+        <>
+          <PageHeader
+            badge="Proctored Exam Engine"
+            icon={ShieldCheck}
+            title="Tests & Assessment Format Composer"
+            subtitle="Click any test row to open its full-page live attempt monitor, proctoring timeline, and 1-click student reassignment"
+            actions={
+              <>
+                <Button variant="secondary" icon={UserCheck} onClick={() => openStudentReassign()}>
+                  Reassign to Student
+                </Button>
+                <Button variant="secondary" icon={Download} onClick={handleExportTestsCsv}>
+                  Export CSV
+                </Button>
+                <Button icon={Plus} onClick={openCreateModal}>
+                  Create &amp; Arrange Test
+                </Button>
+              </>
+            }
+          />
 
-      {/* Proctoring & Assessment KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard
-          label="Published Assessments"
-          value={`${publishedTestsCount} / ${tests.length}`}
-          sublabel="Active weekly DSA tests"
-          icon={ShieldCheck}
-          tone="emerald"
-        />
-        <StatCard
-          label="Student Attempts"
-          value={totalAttemptsSum}
-          sublabel="Proctored exam sessions"
-          icon={Users}
-          tone="blue"
-        />
-        <StatCard
-          label="Average Pass Rate"
-          value={`${avgPassRate}%`}
-          sublabel="Across published papers"
-          icon={CheckCircle2}
-          tone="purple"
-        />
-        <StatCard
-          label="Auto-Submit Violations"
-          value={autoSubmitsSum}
-          sublabel="Reassignable in 1 click"
-          icon={AlertTriangle}
-          tone="rose"
-        />
-      </div>
+          {/* Proctoring & Assessment KPI Strip */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              label="Published Assessments"
+              value={`${publishedTestsCount} / ${tests.length}`}
+              sublabel="Active weekly DSA tests"
+              icon={ShieldCheck}
+              tone="emerald"
+            />
+            <StatCard
+              label="Student Attempts"
+              value={totalAttemptsSum}
+              sublabel="Proctored exam sessions"
+              icon={Users}
+              tone="blue"
+            />
+            <StatCard
+              label="Average Pass Rate"
+              value={`${avgPassRate}%`}
+              sublabel="Across published papers"
+              icon={CheckCircle2}
+              tone="purple"
+            />
+            <StatCard
+              label="Auto-Submit Violations"
+              value={autoSubmitsSum}
+              sublabel="Reassignable in 1 click"
+              icon={AlertTriangle}
+              tone="rose"
+            />
+          </div>
 
-      <FilterBar
-        search={search}
-        onSearchChange={setSearch}
-        searchPlaceholder="Search tests by title or slug..."
-        onRefresh={loadTests}
-      >
-        <Select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          className="w-40"
-        >
-          <option value="">All Statuses</option>
-          <option value="PUBLISHED">Published</option>
-          <option value="DRAFT">Draft</option>
-          <option value="ARCHIVED">Archived</option>
-        </Select>
-      </FilterBar>
+          <FilterBar
+            search={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Search tests by title or slug..."
+            onRefresh={loadTests}
+          >
+            <Select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="w-40"
+            >
+              <option value="">All Statuses</option>
+              <option value="PUBLISHED">Published</option>
+              <option value="DRAFT">Draft</option>
+              <option value="ARCHIVED">Archived</option>
+            </Select>
+          </FilterBar>
 
-      <DataTable
-        columns={columns}
-        rows={filteredTests}
-        rowKey={(r) => r.id}
-        loading={loading}
-        emptyMessage="No tests created yet. Click 'Create & Arrange Test' to build one."
-      />
+          <DataTable
+            columns={columns}
+            rows={filteredTests}
+            rowKey={(r) => r.id}
+            loading={loading}
+            onRowClick={(row) => setDetailsTest(row)}
+            emptyMessage="No tests created yet. Click 'Create & Arrange Test' to build one."
+          />
+        </>
+      )}
 
       {/* ── Create / Arrange Test Format Modal ── */}
       <Modal
@@ -790,6 +894,17 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
               <strong className="text-emerald-700">{totalArrangedMarks} pts</strong> • Target:{' '}
               <strong className="text-slate-900">{form.totalMarks} pts</strong>
             </div>
+            {form.id && (
+              <Button
+                variant="secondary"
+                icon={UserCheck}
+                onClick={() => openStudentReassign(form.id)}
+                title="Reassign this same test to a student by User ID or email"
+                className="text-amber-700 border-amber-200 hover:bg-amber-50"
+              >
+                Reassign to Student
+              </Button>
+            )}
             <Button variant="secondary" onClick={() => setComposerOpen(false)}>
               Cancel
             </Button>
@@ -1030,12 +1145,31 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
           {/* Interactive Dual-Pane Question Format Arranger */}
           {form.testType !== 'MCQ' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
-            {/* Left Pane: Question Bank Picker */}
-            <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 flex flex-col h-80">
-              <div className="flex items-center justify-between mb-2.5">
-                <span className="text-xs font-extrabold text-slate-800">
-                  Available Question Bank ({availableProblems.length})
-                </span>
+            {/* Left Pane: Question Bank Picker (Separate Practice Bank & Test-Uploaded Sections) */}
+            <div className="border border-slate-200 rounded-2xl p-4 bg-slate-50/50 flex flex-col h-96">
+              <div className="flex items-center gap-1.5 mb-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPickerSource('practice')}
+                  className={`flex-1 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
+                    pickerSource === 'practice'
+                      ? 'bg-emerald-700 text-white border-emerald-700 shadow-2xs'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Available Practice ({practiceBankProblems.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerSource('test')}
+                  className={`flex-1 px-2.5 py-1.5 rounded-xl text-[11px] font-extrabold border transition-all cursor-pointer ${
+                    pickerSource === 'test'
+                      ? 'bg-purple-700 text-white border-purple-700 shadow-2xs'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  Test Uploads ({testUploadedProblems.length})
+                </button>
               </div>
 
               <div className="relative mb-2.5">
@@ -1043,40 +1177,53 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
                 <Input
                   value={bankSearch}
                   onChange={(e) => setBankSearch(e.target.value)}
-                  placeholder="Filter bank questions..."
+                  placeholder="Search by title, slug, week, or test name..."
                   className="pl-8 py-1.5"
                 />
               </div>
 
               <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
-                {availableProblems.map((prob) => {
-                  const isAdded = form.questions.some((q) => q.problemId === prob.id);
-                  return (
-                    <div
-                      key={prob.id}
-                      className="p-2.5 rounded-xl bg-white border border-slate-200/90 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-bold text-slate-800 truncate">{prob.title}</div>
-                        <div className="flex items-center gap-1.5 mt-0.5">
-                          <StatusBadge value={prob.difficulty} />
-                          <span className="text-[10px] text-slate-400 font-mono">
-                            {prob.testCasesCount ?? 0} test cases
-                          </span>
-                        </div>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={isAdded ? 'secondary' : 'primary'}
-                        disabled={isAdded}
-                        onClick={() => addQuestionToTest(prob)}
+                {availableProblems.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-slate-400">
+                    {pickerSource === 'test'
+                      ? 'No test-uploaded questions match your search. Upload via "Upload Test Question" in DSA Problem Bank.'
+                      : 'No practice bank questions match your search.'}
+                  </div>
+                ) : (
+                  availableProblems.map((prob) => {
+                    const isAdded = form.questions.some((q) => q.problemId === prob.id);
+                    return (
+                      <div
+                        key={prob.id}
+                        className="p-2.5 rounded-xl bg-white border border-slate-200/90 flex items-center justify-between gap-2 text-xs"
                       >
-                        {isAdded ? 'Added' : '+ Add'}
-                      </Button>
-                    </div>
-                  );
-                })}
+                        <div className="min-w-0">
+                          <div className="font-bold text-slate-800 truncate">{prob.title}</div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <StatusBadge value={prob.difficulty} />
+                            {prob.testTag && (
+                              <span className="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 border border-purple-200 text-[10px] font-bold">
+                                {prob.testTag}
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-400 font-mono">
+                              /{prob.slug} • {prob.testCasesCount ?? 0} cases
+                            </span>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant={isAdded ? 'secondary' : 'primary'}
+                          disabled={isAdded}
+                          onClick={() => addQuestionToTest(prob)}
+                        >
+                          {isAdded ? 'Added' : '+ Add'}
+                        </Button>
+                      </div>
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -1345,21 +1492,51 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-600">
                 Total Recorded Attempts: {attempts.length}
               </span>
-              {attempts.length > 0 && (
-                <Button variant="secondary" size="sm" icon={Download} onClick={handleExportAttemptsCsv}>
-                  Export Attempts CSV
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <Input
+                    value={attemptSearch}
+                    onChange={(e) => setAttemptSearch(e.target.value)}
+                    placeholder="Filter by User ID, email or name…"
+                    className="pl-8 w-64"
+                  />
+                </div>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={UserCheck}
+                  onClick={() => openStudentReassign(attemptsTest?.id, attemptSearch.trim() || undefined)}
+                  title="Reassign this test to any student by User ID / email (even if they never started)"
+                >
+                  Reassign by ID / Email
                 </Button>
-              )}
+                {attempts.length > 0 && (
+                  <Button variant="secondary" size="sm" icon={Download} onClick={handleExportAttemptsCsv}>
+                    Export Attempts CSV
+                  </Button>
+                )}
+              </div>
             </div>
             <DataTable
               loading={loadingAttempts}
-              rows={attempts}
+              rows={attempts.filter((a) => {
+                const q = attemptSearch.trim().toLowerCase();
+                if (!q) return true;
+                return [a.user?.id, a.userId, a.user?.email, a.user?.name, a.user?.username]
+                  .filter(Boolean)
+                  .some((v: string) => String(v).toLowerCase().includes(q));
+              })}
               rowKey={(a) => a.id}
-              emptyMessage="No students have attempted this test yet."
+              emptyMessage={
+                attemptSearch.trim()
+                  ? 'No attempt matches this User ID / email. Use "Reassign by ID / Email" to assign the test to this student.'
+                  : 'No students have attempted this test yet.'
+              }
               columns={[
               {
                 key: 'student',
@@ -1368,6 +1545,7 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
                   <div>
                     <div className="font-bold text-slate-900">{a.user?.name || 'Student'}</div>
                     <div className="text-[11px] text-slate-400">{a.user?.email}</div>
+                    <div className="text-[10px] font-mono text-slate-400">ID: {a.user?.id || a.userId}</div>
                   </div>
                 ),
               },
@@ -1534,6 +1712,23 @@ export function TestsPanel({ onNotify }: { onNotify: (msg: string, type?: 'succe
           </div>
         </div>
       </Modal>
+
+      <ReassignStudentTestModal
+        open={studentReassignOpen}
+        onClose={() => setStudentReassignOpen(false)}
+        tests={tests}
+        initialTestId={studentReassignTestId}
+        initialQuery={studentReassignQuery}
+        onNotify={onNotify}
+        onReassigned={async (testId) => {
+          setDetailsRefresh((n) => n + 1);
+          await loadTests();
+          if (attemptsTest && attemptsTest.id === testId) {
+            const list = await adminApi.getTestAttempts(testId);
+            setAttempts(Array.isArray(list) ? list : []);
+          }
+        }}
+      />
     </div>
   );
 }

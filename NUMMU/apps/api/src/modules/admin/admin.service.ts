@@ -20,6 +20,10 @@ import { ProblemsService } from '../problems/problems.service';
 import { SubmissionsService } from '../submissions/submissions.service';
 import { AdminScopeService } from './admin-scope.service';
 import { type AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import {
+  computeDashboardIntelligence,
+  sendTargetedStudentNudges,
+} from './admin-dashboard-intelligence.helper';
 
 const SUPPORTED_LANGUAGES = new Set([
   'python',
@@ -45,6 +49,8 @@ export interface BulkProblemRecordInput {
   topicSlugs?: string[];
   primaryTopicSlug?: string;
   executionMode?: string;
+  isTestOnly?: boolean;
+  testTag?: string;
   examples?: { input?: string; output?: string; explanation?: string; order?: number }[];
   testCases?: {
     input?: string;
@@ -465,6 +471,8 @@ export class AdminService {
             raw.executionMode === 'STDIN_STDOUT'
               ? ExecutionMode.STDIN_STDOUT
               : ExecutionMode.FUNCTION,
+          isTestOnly: Boolean(raw.isTestOnly),
+          ...(raw.testTag ? { testTag: String(raw.testTag).trim() } : {}),
           examples,
           testCases,
         });
@@ -1370,5 +1378,43 @@ export class AdminService {
         createdAt: s.createdAt,
       })),
     };
+  }
+
+  async getDashboardIntelligence(
+    requester: AuthenticatedUser,
+    query: { days?: number; batchId?: string; gradYear?: number },
+  ) {
+    const scopedUserIds = await this.scope.getScopedUserIds(requester);
+    return computeDashboardIntelligence(this.prisma, {
+      days: query.days,
+      batchId: query.batchId,
+      gradYear: query.gradYear,
+      scopedUserIds,
+    });
+  }
+
+  async nudgeStudents(
+    requester: AuthenticatedUser,
+    payload: {
+      userIds: string[];
+      title: string;
+      message: string;
+      linkUrl?: string;
+      category?: 'ASSIGNMENTS' | 'TESTS' | 'SYSTEM';
+    },
+  ) {
+    if (!payload?.title?.trim() || !payload?.message?.trim()) {
+      throw new BadRequestException('Notification title and message are required');
+    }
+    const scopedUserIds = await this.scope.getScopedUserIds(requester);
+    const allowedIds =
+      scopedUserIds !== null
+        ? (payload.userIds || []).filter((id) => scopedUserIds.includes(id))
+        : payload.userIds || [];
+
+    return sendTargetedStudentNudges(this.prisma, {
+      ...payload,
+      userIds: allowedIds,
+    });
   }
 }

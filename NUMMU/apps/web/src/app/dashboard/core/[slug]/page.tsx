@@ -11,16 +11,11 @@ import {
   Cpu,
   Network,
   Code2,
-  BookOpen,
   Clock,
   Sparkles,
   Lightbulb,
-  Copy,
   Check,
-  Search,
   StickyNote,
-  Terminal,
-  Layers,
   Award,
   AlertCircle,
   RotateCcw,
@@ -29,6 +24,11 @@ import {
 } from 'lucide-react';
 import { practiceService } from '@/services';
 import { notesService } from '@/services/notes.service';
+import {
+  CourseTimelineSidebar,
+  type TimelineTopicGroup,
+} from '@/components/practice/course-timeline-sidebar';
+import { NumberedCodeBlock } from '@/components/practice/numbered-code-block';
 import {
   CORE_CS_TOPICS,
   CORE_STORAGE_KEY,
@@ -67,7 +67,6 @@ export default function CoreTopicTutorialPage() {
 
   const [topics, setTopics] = useState<CoreTopic[]>(CORE_CS_TOPICS);
   const [sidebarSearch, setSidebarSearch] = useState('');
-  const [copiedCode, setCopiedCode] = useState(false);
   const [activeViewTab, setActiveViewTab] = useState<'tutorial' | 'quiz' | 'notes'>('tutorial');
 
   // Personal note state for active question
@@ -289,7 +288,7 @@ export default function CoreTopicTutorialPage() {
         featureType: 'CORE_CS',
         entityId: activeLesson.question.id,
         topicId: activeLesson.topic.id,
-        xpAmount: 20,
+        xpAmount: activeLesson.question.xpReward || 20,
         metadata: {
           score,
           totalQuestions: quizQuestions.length,
@@ -317,13 +316,6 @@ export default function CoreTopicTutorialPage() {
   const handleRetryQuiz = () => {
     setSelectedAnswers({});
     setQuizSubmitted(false);
-  };
-
-  const handleCopyCode = () => {
-    if (!activeLesson?.question.codeExample?.code) return;
-    navigator.clipboard.writeText(activeLesson.question.codeExample.code);
-    setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
   };
 
   const handleSavePersonalNote = async () => {
@@ -363,7 +355,7 @@ export default function CoreTopicTutorialPage() {
     subjectTotalCount > 0 ? Math.round((subjectCompletedCount / subjectTotalCount) * 100) : 0;
 
   return (
-    <div className="h-[calc(100vh-56px)] max-h-[calc(100vh-56px)] overflow-hidden flex flex-col bg-white select-none">
+    <div className="h-screen max-h-screen overflow-hidden flex flex-col bg-white select-none">
       {/* ══ 1. Unified Top Tutorial Sub-Bar (Back Link | Subject Switcher | Mastery & Prev/Next) ══ */}
       <div className="h-12 bg-slate-50/90 border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0">
         {/* Left: Back to Hub + 4 Subject Tabs */}
@@ -447,33 +439,17 @@ export default function CoreTopicTutorialPage() {
 
       {/* ══ 2. Split Workspace: Left Chapter Outline Sidebar + Right Editorial & Quiz Pane ══ */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* ── Left Chapter Outline Sidebar (Fixed 280px on Desktop) ── */}
-        <aside className="hidden md:flex w-[280px] lg:w-[300px] shrink-0 bg-slate-50/50 border-r border-slate-200/90 flex-col h-full overflow-hidden">
-          <div className="p-3.5 border-b border-slate-200/80 space-y-2.5 bg-white">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5 truncate">
-                <Layers className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                <span className="truncate">{SUBJECT_LABELS[activeSubject]}</span>
-              </span>
-              <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full shrink-0">
-                {subjectCompletedCount}/{subjectTotalCount} Done
-              </span>
-            </div>
-
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={sidebarSearch}
-                onChange={(e) => setSidebarSearch(e.target.value)}
-                placeholder="Search chapters..."
-                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-lg focus:bg-white focus:outline-none focus:border-emerald-600"
-              />
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto no-scrollbar p-2.5 space-y-3">
-            {subjectTopics.map((topic) => {
+        {/* ── Left Chapter Outline Progress Timeline Sidebar ── */}
+        <CourseTimelineSidebar
+          trackTitle={SUBJECT_LABELS[activeSubject]}
+          completedCount={subjectCompletedCount}
+          totalCount={subjectTotalCount}
+          searchQuery={sidebarSearch}
+          onSearchChange={setSidebarSearch}
+          activeId={activeLesson?.question.id || ''}
+          onSelect={(id) => selectLesson(id)}
+          groups={subjectTopics
+            .map((topic): TimelineTopicGroup => {
               const filteredQs = topic.questions.filter((q) =>
                 !sidebarSearch.trim()
                   ? true
@@ -482,81 +458,21 @@ export default function CoreTopicTutorialPage() {
                       tag.toLowerCase().includes(sidebarSearch.toLowerCase()),
                     ),
               );
-
-              if (filteredQs.length === 0) return null;
-
-              return (
-                <div key={topic.id} className="space-y-1">
-                  <div className="px-2.5 py-1 text-[10px] font-extrabold uppercase tracking-wider text-slate-400">
-                    {topic.name}
-                  </div>
-
-                  {filteredQs.map((q, qIdx) => {
-                    const isCurrent = activeLesson?.question.id === q.id;
-                    return (
-                      <button
-                        key={q.id}
-                        type="button"
-                        onClick={() => selectLesson(q.id)}
-                        className={`w-full text-left p-2.5 rounded-xl text-xs transition-all flex items-start gap-2.5 cursor-pointer border ${
-                          isCurrent
-                            ? 'bg-[#0b5c39] text-white border-[#0b5c39] font-bold shadow-xs'
-                            : 'bg-white text-slate-700 border-slate-200/70 hover:border-emerald-300 hover:bg-emerald-50/40 font-medium'
-                        }`}
-                      >
-                        <span className="mt-0.5 shrink-0">
-                          {q.completed ? (
-                            <CheckCircle2
-                              className={`w-4 h-4 ${
-                                isCurrent ? 'text-emerald-300' : 'text-emerald-600'
-                              }`}
-                            />
-                          ) : (
-                            <span
-                              className={`w-4 h-4 rounded-full text-[10px] font-extrabold flex items-center justify-center border ${
-                                isCurrent
-                                  ? 'border-emerald-300 text-emerald-100'
-                                  : 'border-slate-300 text-slate-500'
-                              }`}
-                            >
-                              {qIdx + 1}
-                            </span>
-                          )}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="leading-snug line-clamp-2">{q.title}</div>
-                          <div
-                            className={`text-[10px] mt-1 flex items-center gap-1.5 ${
-                              isCurrent ? 'text-emerald-200' : 'text-slate-400'
-                            }`}
-                          >
-                            <span>{q.difficulty}</span>
-                            <span>•</span>
-                            <span>{q.readTime || '5 min'}</span>
-                            {q.completed && (
-                              <>
-                                <span>•</span>
-                                <span
-                                  className={
-                                    isCurrent
-                                      ? 'text-emerald-200 font-bold'
-                                      : 'text-emerald-600 font-bold'
-                                  }
-                                >
-                                  Verified ✓
-                                </span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              );
-            })}
-          </div>
-        </aside>
+              return {
+                id: topic.id,
+                name: topic.name,
+                items: filteredQs.map((q) => ({
+                  id: q.id,
+                  title: q.title,
+                  duration: q.readTime || '15 mins',
+                  difficulty: q.difficulty,
+                  completed: Boolean(q.completed),
+                  kind: 'cheat_sheet',
+                })),
+              };
+            })
+            .filter((g) => g.items.length > 0)}
+        />
 
         {/* ── Right Main Editorial & Quiz Pane ── */}
         <div className="flex-1 min-w-0 flex flex-col h-full bg-white overflow-hidden">
@@ -630,14 +546,26 @@ export default function CoreTopicTutorialPage() {
                       Topic Completed ✓
                     </span>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={jumpToQuiz}
-                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0b5c39] hover:bg-[#08482c] text-white text-xs font-bold transition-colors cursor-pointer"
-                    >
-                      <Award className="w-3.5 h-3.5 text-emerald-300" />
-                      <span>Verify Topic ({requiredCorrect}/{quizQuestions.length} Quiz)</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          markQuestionCompleted(activeLesson.topic.id, activeLesson.question.id)
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        <span>Mark Read</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={jumpToQuiz}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#0b5c39] hover:bg-[#08482c] text-white text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <Award className="w-3.5 h-3.5 text-emerald-300" />
+                        <span>Verify Topic ({requiredCorrect}/{quizQuestions.length} Quiz)</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -737,133 +665,301 @@ export default function CoreTopicTutorialPage() {
                     </div>
                   )}
 
-                  {/* ══ TAB 1: W3Schools-Style Tutorial & Code Examples ══ */}
+                  {/* ══ TAB 1: W3Schools-Style Tutorial, Modular Sections & Custom Fields ══ */}
                   {activeViewTab === 'tutorial' && (
                     <div className="space-y-7">
                       {/* 1. Concept Overview Callout */}
-                      <div className="p-5 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 border-l-4 border-l-[#0b5c39] space-y-1.5">
-                        <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
-                          <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>Concept Summary</span>
-                        </div>
-                        <p className="text-sm sm:text-[15px] text-slate-800 leading-relaxed font-medium">
-                          {activeLesson.question.summary}
-                        </p>
-                      </div>
-
-                      {/* 2. Deep-Dive Explanation */}
-                      {activeLesson.question.detailedExplanation &&
-                        activeLesson.question.detailedExplanation.length > 0 && (
-                          <div className="space-y-3">
-                            <h2 className="text-lg font-extrabold text-slate-900">
-                              How It Works Under the Hood
-                            </h2>
-                            <div className="space-y-3">
-                              {activeLesson.question.detailedExplanation.map((para, i) => (
-                                <p
-                                  key={i}
-                                  className="text-sm sm:text-[15px] text-slate-600 leading-relaxed"
-                                >
-                                  {para}
-                                </p>
-                              ))}
-                            </div>
+                      {activeLesson.question.summary && (
+                        <div className="p-5 rounded-2xl bg-emerald-50/60 border border-emerald-200/80 border-l-4 border-l-[#0b5c39] space-y-1.5">
+                          <div className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900 flex items-center gap-1.5">
+                            <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>Concept Summary</span>
                           </div>
-                        )}
-
-                      {/* 3. W3Schools-Style Code & Architecture Sandbox Window */}
-                      {activeLesson.question.codeExample && (
-                        <div className="rounded-2xl border border-slate-200 overflow-hidden shadow-xs bg-slate-900">
-                          {/* Code Window Top Bar */}
-                          <div className="px-4 py-2.5 bg-slate-950 border-b border-slate-800 flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-3">
-                              <div className="flex items-center gap-1.5">
-                                <span className="w-2.5 h-2.5 rounded-full bg-rose-500/80" />
-                                <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80" />
-                                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" />
-                              </div>
-                              <div className="flex items-center gap-2 text-xs font-bold text-slate-200">
-                                <Terminal className="w-3.5 h-3.5 text-emerald-400" />
-                                <span>{activeLesson.question.codeExample.title}</span>
-                              </div>
-                            </div>
-
-                            <button
-                              type="button"
-                              onClick={handleCopyCode}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition-colors cursor-pointer"
-                            >
-                              {copiedCode ? (
-                                <>
-                                  <Check className="w-3 h-3 text-emerald-400" />
-                                  <span className="text-emerald-300">Copied</span>
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3 text-slate-400" />
-                                  <span>Copy Code</span>
-                                </>
-                              )}
-                            </button>
-                          </div>
-
-                          {/* Code Content */}
-                          <pre className="p-5 font-mono text-xs sm:text-[13px] leading-relaxed text-emerald-100 overflow-x-auto">
-                            <code>{activeLesson.question.codeExample.code}</code>
-                          </pre>
-
-                          {/* Execution Output Footer */}
-                          {activeLesson.question.codeExample.output && (
-                            <div className="px-5 py-3 bg-slate-950/90 border-t border-slate-800 font-mono text-xs text-slate-300">
-                              <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-400 block mb-0.5">
-                                Execution Output / Trace:
-                              </span>
-                              {activeLesson.question.codeExample.output}
-                            </div>
-                          )}
+                          <p className="text-sm sm:text-[15px] text-slate-800 leading-relaxed font-medium">
+                            {activeLesson.question.summary}
+                          </p>
                         </div>
                       )}
 
-                      {/* 4. Key Technical Rules & Takeaways (2-Column Structured Cards) */}
-                      {activeLesson.question.keyPoints &&
-                        activeLesson.question.keyPoints.length > 0 && (
-                          <div className="space-y-3.5">
-                            <h2 className="text-lg font-extrabold text-slate-900">
-                              Key Technical Rules &amp; Takeaways
-                            </h2>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                              {activeLesson.question.keyPoints.map((pt, idx) => (
-                                <div
-                                  key={idx}
-                                  className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-start gap-3"
-                                >
-                                  <span className="w-6 h-6 rounded-lg bg-[#0b5c39] text-white font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">
-                                    {idx + 1}
-                                  </span>
-                                  <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed font-medium">
-                                    {pt}
-                                  </p>
-                                </div>
-                              ))}
-                            </div>
+                      {activeLesson.question.prerequisites &&
+                        activeLesson.question.prerequisites.length > 0 && (
+                          <div className="flex items-center gap-2 flex-wrap text-xs text-slate-500">
+                            <span className="font-bold text-slate-700">Prerequisites:</span>
+                            {activeLesson.question.prerequisites.map((pr, idx) => (
+                              <span
+                                key={idx}
+                                className="px-2.5 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 font-semibold"
+                              >
+                                {pr}
+                              </span>
+                            ))}
                           </div>
                         )}
 
-                      {/* 5. Interviewer Pro-Tip Callout */}
-                      {activeLesson.question.interviewTip && (
-                        <div className="p-5 rounded-2xl bg-amber-50/80 border border-amber-200/90 flex items-start gap-3.5">
-                          <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center text-amber-700 shrink-0">
-                            <Lightbulb className="w-5 h-5" />
-                          </div>
-                          <div className="space-y-1">
-                            <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
-                              Interviewer Pro-Tip
+                      {/* Render Admin-Authored Modular Content Sections in Order if Present */}
+                      {activeLesson.question.contentSections &&
+                      activeLesson.question.contentSections.length > 0 ? (
+                        activeLesson.question.contentSections.map((sec, secIdx) => {
+                          if (sec.type === 'explanation') {
+                            const paras =
+                              sec.paragraphs && sec.paragraphs.length > 0
+                                ? sec.paragraphs
+                                : (sec.content || '')
+                                    .split(/\n\s*\n/)
+                                    .map((p) => p.trim())
+                                    .filter(Boolean);
+                            if (paras.length === 0) return null;
+                            return (
+                              <div key={sec.id || secIdx} className="space-y-3">
+                                <h2 className="text-lg font-extrabold text-slate-900">
+                                  {sec.title || 'How It Works Under the Hood'}
+                                </h2>
+                                <div className="space-y-3">
+                                  {paras.map((para, i) => (
+                                    <p
+                                      key={i}
+                                      className="text-sm sm:text-[15px] text-slate-600 leading-relaxed"
+                                    >
+                                      {para}
+                                    </p>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          if (sec.type === 'code' && sec.code) {
+                            const bKey = sec.id || `code-${secIdx}`;
+                            return (
+                              <NumberedCodeBlock
+                                key={bKey}
+                                variant="production"
+                                title={sec.title || 'Example'}
+                                language={sec.language || 'sql'}
+                                code={sec.code}
+                                output={sec.output}
+                              />
+                            );
+                          }
+
+                          if (sec.type === 'key_points') {
+                            const pts = (sec.items || []).filter(Boolean);
+                            if (pts.length === 0) return null;
+                            return (
+                              <div key={sec.id || secIdx} className="space-y-3.5">
+                                <h2 className="text-lg font-extrabold text-slate-900">
+                                  {sec.title || 'Key Technical Rules & Takeaways'}
+                                </h2>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                                  {pts.map((pt, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-start gap-3"
+                                    >
+                                      <span className="w-6 h-6 rounded-lg bg-[#0b5c39] text-white font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                                        {idx + 1}
+                                      </span>
+                                      <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed font-medium">
+                                        {pt}
+                                      </p>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          if (
+                            sec.type === 'comparison_table' &&
+                            sec.headers &&
+                            sec.headers.length > 0
+                          ) {
+                            return (
+                              <div key={sec.id || secIdx} className="space-y-3">
+                                <h2 className="text-lg font-extrabold text-slate-900">
+                                  {sec.title || 'Technical Comparison'}
+                                </h2>
+                                <div className="overflow-x-auto rounded-2xl border border-slate-200 shadow-2xs">
+                                  <table className="w-full text-xs sm:text-[13px] border-collapse">
+                                    <thead>
+                                      <tr className="bg-slate-100/90 text-slate-900 font-extrabold border-b border-slate-200">
+                                        {sec.headers.map((h, hi) => (
+                                          <th key={hi} className="px-4 py-3 text-left">
+                                            {h}
+                                          </th>
+                                        ))}
+                                      </tr>
+                                    </thead>
+                                    <tbody className="divide-y divide-slate-100 bg-white">
+                                      {(sec.rows || []).map((row, ri) => (
+                                        <tr key={ri} className="hover:bg-slate-50/60">
+                                          {sec.headers!.map((_, ci) => (
+                                            <td
+                                              key={ci}
+                                              className={`px-4 py-2.5 ${
+                                                ci === 0
+                                                  ? 'font-bold text-slate-900'
+                                                  : 'text-slate-600'
+                                              }`}
+                                            >
+                                              {row[ci] || '—'}
+                                            </td>
+                                          ))}
+                                        </tr>
+                                      ))}
+                                    </tbody>
+                                  </table>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          if (sec.type === 'callout' && sec.content) {
+                            const isWarn = sec.calloutVariant === 'warning';
+                            const isComp = sec.calloutVariant === 'complexity';
+                            const isNote = sec.calloutVariant === 'note';
+                            const boxCls = isWarn
+                              ? 'bg-rose-50/80 border-rose-200 text-rose-950'
+                              : isComp
+                                ? 'bg-indigo-50/80 border-indigo-200 text-indigo-950'
+                                : isNote
+                                  ? 'bg-sky-50/80 border-sky-200 text-sky-950'
+                                  : 'bg-amber-50/80 border-amber-200/90 text-amber-950';
+                            return (
+                              <div
+                                key={sec.id || secIdx}
+                                className={`p-5 rounded-2xl border flex items-start gap-3.5 ${boxCls}`}
+                              >
+                                <div className="w-9 h-9 rounded-xl bg-white/80 border border-current/15 flex items-center justify-center shrink-0">
+                                  <Lightbulb className="w-5 h-5" />
+                                </div>
+                                <div className="space-y-1">
+                                  <div className="text-xs font-extrabold uppercase tracking-wider opacity-90">
+                                    {sec.title || 'Interviewer Pro-Tip'}
+                                  </div>
+                                  <p className="text-xs sm:text-sm leading-relaxed font-medium">
+                                    {sec.content}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          }
+
+                          if (sec.type === 'custom_field' && sec.content) {
+                            return (
+                              <div
+                                key={sec.id || secIdx}
+                                className="p-5 rounded-2xl bg-slate-50/80 border border-slate-200/90 space-y-2"
+                              >
+                                <div className="text-xs font-extrabold uppercase tracking-wider text-[#0b5c39]">
+                                  {sec.title}
+                                </div>
+                                {sec.customFieldType === 'url' ? (
+                                  <a
+                                    href={sec.content}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-sm font-semibold text-emerald-700 hover:underline break-all"
+                                  >
+                                    {sec.content}
+                                  </a>
+                                ) : sec.customFieldType === 'code' ? (
+                                  <pre className="p-3.5 rounded-xl bg-slate-900 text-emerald-100 font-mono text-xs overflow-x-auto">
+                                    <code>{sec.content}</code>
+                                  </pre>
+                                ) : sec.customFieldType === 'list' ? (
+                                  <ul className="list-disc list-inside space-y-1 text-sm text-slate-700">
+                                    {sec.content
+                                      .split('\n')
+                                      .map((l) => l.trim())
+                                      .filter(Boolean)
+                                      .map((li, i) => (
+                                        <li key={i}>{li}</li>
+                                      ))}
+                                  </ul>
+                                ) : (
+                                  <p className="text-sm text-slate-700 leading-relaxed whitespace-pre-line">
+                                    {sec.content}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          }
+
+                          return null;
+                        })
+                      ) : (
+                        /* Standard Fallback Rendering for Default Enrichment Chapters */
+                        <>
+                          {activeLesson.question.detailedExplanation &&
+                            activeLesson.question.detailedExplanation.length > 0 && (
+                              <div className="space-y-3">
+                                <h2 className="text-lg font-extrabold text-slate-900">
+                                  How It Works Under the Hood
+                                </h2>
+                                <div className="space-y-3">
+                                  {activeLesson.question.detailedExplanation.map((para, i) => (
+                                    <p
+                                      key={i}
+                                      className="text-sm sm:text-[15px] text-slate-600 leading-relaxed"
+                                    >
+                                      {para}
+                                    </p>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                          {activeLesson.question.codeExample && (
+                            <NumberedCodeBlock
+                              variant="production"
+                              title={activeLesson.question.codeExample.title}
+                              language={activeLesson.question.codeExample.language || 'sql'}
+                              code={activeLesson.question.codeExample.code}
+                              output={activeLesson.question.codeExample.output}
+                            />
+                          )}
+
+                          {activeLesson.question.keyPoints &&
+                            activeLesson.question.keyPoints.length > 0 && (
+                              <div className="space-y-3.5">
+                                <h2 className="text-lg font-extrabold text-slate-900">
+                                  Key Technical Rules &amp; Takeaways
+                                </h2>
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                                  {activeLesson.question.keyPoints.map((pt, idx) => (
+                                    <div
+                                      key={idx}
+                                      className="p-4 rounded-2xl bg-slate-50/90 border border-slate-200/80 flex items-start gap-3"
+                                    >
+                                      <span className="w-6 h-6 rounded-lg bg-[#0b5c39] text-white font-extrabold text-xs flex items-center justify-center shrink-0 mt-0.5">
+                                        {idx + 1}
+                                      </span>
+                                      <p className="text-xs sm:text-[13px] text-slate-700 leading-relaxed font-medium">
+                                        {pt}
+                                      </p>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+
+                          {activeLesson.question.interviewTip && (
+                            <div className="p-5 rounded-2xl bg-amber-50/80 border border-amber-200/90 flex items-start gap-3.5">
+                              <div className="w-9 h-9 rounded-xl bg-amber-100 border border-amber-300 flex items-center justify-center text-amber-700 shrink-0">
+                                <Lightbulb className="w-5 h-5" />
+                              </div>
+                              <div className="space-y-1">
+                                <div className="text-xs font-extrabold uppercase tracking-wider text-amber-900">
+                                  Interviewer Pro-Tip
+                                </div>
+                                <p className="text-xs sm:text-sm text-amber-950 leading-relaxed font-medium">
+                                  {activeLesson.question.interviewTip}
+                                </p>
+                              </div>
                             </div>
-                            <p className="text-xs sm:text-sm text-amber-950 leading-relaxed font-medium">
-                              {activeLesson.question.interviewTip}
-                            </p>
-                          </div>
-                        </div>
+                          )}
+                        </>
                       )}
                     </div>
                   )}

@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import {
   Difficulty,
   SystemDesignCategory,
@@ -6,6 +6,15 @@ import {
   ContentStatus,
 } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import {
+  extractDocxBufferServer,
+  extractLegacyDocBufferServer,
+  extractPdfBufferServer,
+  hydrateSubjectForResponse,
+  parseSubjectMeta,
+  serializeSubjectMeta,
+  type BackendTopicMetadata,
+} from './core-cs-bulk.helper';
 
 @Injectable()
 export class AdminPracticeService {
@@ -16,6 +25,10 @@ export class AdminPracticeService {
   // ════════════════════════════════════════════════════════════════════════════
 
   async getDevTracks() {
+    const count = await this.prisma.devTrack.count();
+    if (count === 0) {
+      return this.ensureDevSeeded(false);
+    }
     return this.prisma.devTrack.findMany({
       include: {
         projects: {
@@ -28,6 +41,233 @@ export class AdminPracticeService {
         modules: {
           orderBy: { order: 'asc' },
         },
+      },
+      orderBy: { order: 'asc' },
+    });
+  }
+
+  async ensureDevSeeded(force = false) {
+    const existing = await this.prisma.devTrack.count();
+    if (existing > 0 && !force) {
+      return this.getDevTracks();
+    }
+
+    const defaultTracks = [
+      {
+        slug: 'track-fe',
+        title: 'Frontend & UI Engineering',
+        description: 'React, Next.js 15, TypeScript, DOM APIs, RSC & performance',
+        icon: 'Monitor',
+        colorTone: 'blue',
+        order: 1,
+        modules: [
+          {
+            title: 'Module 1: DOM, React & Next.js Fundamentals',
+            duration: '60 mins',
+            difficulty: Difficulty.EASY,
+            totalLessons: 2,
+            order: 1,
+            tags: [
+              'React',
+              'Next.js',
+              'DOM API',
+              '__NUMU_LESSONS__:' +
+                JSON.stringify([
+                  {
+                    id: 'fe-1',
+                    title: 'On-Demand Session | DOM & camelCase Cheat Sheet',
+                    duration: '15 mins',
+                    difficulty: 'Beginner',
+                    kind: 'cheat_sheet',
+                    tags: ['DOM API', 'camelCase', 'HTML IDs', 'JavaScript'],
+                    summary:
+                      'Most JavaScript DOM properties and methods use camelCase naming, and element IDs in HTML and document.getElementById() must match character-for-character.',
+                  },
+                  {
+                    id: 'fe-2',
+                    title: 'React Server Components (RSC) & Client Boundary Cheat Sheet',
+                    duration: '25 mins',
+                    difficulty: 'Advanced',
+                    kind: 'cheat_sheet',
+                    tags: ['Next.js 15', 'RSC', 'use client', 'Hydration'],
+                    summary:
+                      'Next.js App Router components are React Server Components by default—they run exclusively on the server unless marked with "use client".',
+                  },
+                ]),
+            ],
+          },
+        ],
+      },
+      {
+        slug: 'track-be',
+        title: 'Backend & APIs Engineering',
+        description: 'Node.js, NestJS, REST, JWT Refresh Token Rotation & RBAC',
+        icon: 'Server',
+        colorTone: 'emerald',
+        order: 2,
+        modules: [
+          {
+            title: 'Module 2: Backend APIs, JWT Auth & Security',
+            duration: '45 mins',
+            difficulty: Difficulty.MEDIUM,
+            totalLessons: 1,
+            order: 1,
+            tags: [
+              'Node.js',
+              'JWT',
+              'Security',
+              '__NUMU_LESSONS__:' +
+                JSON.stringify([
+                  {
+                    id: 'be-1',
+                    title: 'JWT Auth & Refresh Token Rotation | Cheat Sheet',
+                    duration: '20 mins',
+                    difficulty: 'Intermediate',
+                    kind: 'cheat_sheet',
+                    tags: ['JWT', 'Refresh Token', 'HttpOnly Cookie', 'RBAC'],
+                    summary:
+                      'Production auth pairs a short-lived stateless JWT access token (15m) with a rotating 7-day refresh token stored in an HttpOnly cookie.',
+                  },
+                ]),
+            ],
+          },
+        ],
+      },
+      {
+        slug: 'track-db',
+        title: 'Databases & ORM Performance',
+        description: 'PostgreSQL, Prisma ORM, Redis caching & query optimization',
+        icon: 'Database',
+        colorTone: 'purple',
+        order: 3,
+        modules: [
+          {
+            title: 'Module 3: PostgreSQL, Prisma & Redis Caching',
+            duration: '40 mins',
+            difficulty: Difficulty.MEDIUM,
+            totalLessons: 1,
+            order: 1,
+            tags: [
+              'PostgreSQL',
+              'Prisma',
+              '__NUMU_LESSONS__:' +
+                JSON.stringify([
+                  {
+                    id: 'db-1',
+                    title: 'PostgreSQL Indexing, N+1 Queries & Prisma Transactions',
+                    duration: '25 mins',
+                    difficulty: 'Intermediate',
+                    kind: 'practice',
+                    tags: ['PostgreSQL', 'Prisma ORM', 'N+1 Problem', 'B+ Tree'],
+                    summary:
+                      'Eliminate N+1 query bottlenecks by batching relational lookups with Prisma include / in clauses.',
+                  },
+                ]),
+            ],
+          },
+        ],
+      },
+      {
+        slug: 'track-devops',
+        title: 'DevOps, Docker & Cloud',
+        description: 'Multi-stage Dockerfiles, CI/CD pipelines, healthchecks & AWS',
+        icon: 'Cloud',
+        colorTone: 'orange',
+        order: 4,
+        modules: [
+          {
+            title: 'Module 4: Docker, CI/CD & Production Deployment',
+            duration: '35 mins',
+            difficulty: Difficulty.EASY,
+            totalLessons: 1,
+            order: 1,
+            tags: [
+              'Docker',
+              'DevOps',
+              '__NUMU_LESSONS__:' +
+                JSON.stringify([
+                  {
+                    id: 'do-1',
+                    title: 'Multi-Stage Dockerfiles & Zero-Downtime CI/CD Cheat Sheet',
+                    duration: '20 mins',
+                    difficulty: 'Beginner',
+                    kind: 'cheat_sheet',
+                    tags: ['Docker', 'Multi-Stage Build', 'CI/CD', 'Healthcheck'],
+                    summary:
+                      'Multi-stage Docker builds separate the build environment from the minimal production runtime image.',
+                  },
+                ]),
+            ],
+          },
+        ],
+      },
+    ];
+
+    for (const t of defaultTracks) {
+      const upserted = await this.prisma.devTrack.upsert({
+        where: { slug: t.slug },
+        create: {
+          slug: t.slug,
+          title: t.title,
+          description: t.description,
+          icon: t.icon,
+          colorTone: t.colorTone,
+          order: t.order,
+        },
+        update: {
+          title: t.title,
+          description: t.description,
+          icon: t.icon,
+          colorTone: t.colorTone,
+          order: t.order,
+        },
+      });
+
+      const existingMods = await this.prisma.devModule.count({ where: { trackId: upserted.id } });
+      if (existingMods === 0) {
+        for (const m of t.modules) {
+          await this.prisma.devModule.create({
+            data: {
+              trackId: upserted.id,
+              title: m.title,
+              duration: m.duration,
+              difficulty: m.difficulty,
+              totalLessons: m.totalLessons,
+              order: m.order,
+              tags: m.tags,
+            },
+          });
+        }
+      }
+    }
+
+    const existingProjs = await this.prisma.devProject.count();
+    if (existingProjs === 0) {
+      const feTrack = await this.prisma.devTrack.findUnique({ where: { slug: 'track-fe' } });
+      await this.createDevProject({
+        slug: 'fullstack-expense-budget-saas',
+        title: 'Fullstack Expense & Budget SaaS',
+        description:
+          'Production-grade Next.js 15 SaaS with Server Actions, PostgreSQL, Prisma ORM, Stripe billing, and JWT auth.',
+        trackId: feTrack?.id,
+        stage: 'building',
+        totalSprints: 5,
+        techStack: ['Next.js 15', 'TypeScript', 'PostgreSQL', 'Prisma', 'Tailwind'],
+        starterRepoUrl: 'https://github.com/numu-org/expense-tracker',
+        demoUrl: 'https://expense-tracker-demo.vercel.app',
+        xpReward: 500,
+        milestones: [
+          'Refresh token rotation middleware',
+          'Stripe webhook integration',
+          'Final code review sign-off',
+        ],
+      });
+    }
+
+    return this.prisma.devTrack.findMany({
+      include: {
+        projects: { include: { milestones: { orderBy: { order: 'asc' } } } },
+        modules: { orderBy: { order: 'asc' } },
       },
       orderBy: { order: 'asc' },
     });
@@ -209,6 +449,24 @@ export class AdminPracticeService {
     });
   }
 
+  async updateDevModule(
+    id: string,
+    data: {
+      trackId?: string;
+      title?: string;
+      duration?: string;
+      difficulty?: Difficulty;
+      tags?: string[];
+      totalLessons?: number;
+      order?: number;
+    },
+  ) {
+    return this.prisma.devModule.update({
+      where: { id },
+      data,
+    });
+  }
+
   async deleteDevModule(id: string) {
     return this.prisma.devModule.delete({
       where: { id },
@@ -220,12 +478,205 @@ export class AdminPracticeService {
   // ════════════════════════════════════════════════════════════════════════════
 
   async getSystemDesignTopics() {
+    const count = await this.prisma.systemDesignTopic.count();
+    if (count === 0) {
+      return this.ensureSystemDesignSeeded(false);
+    }
     return this.prisma.systemDesignTopic.findMany({
       include: {
         questions: {
           orderBy: { order: 'asc' },
         },
       },
+      orderBy: [{ category: 'asc' }, { order: 'asc' }],
+    });
+  }
+
+  async ensureSystemDesignSeeded(force = false) {
+    const count = await this.prisma.systemDesignTopic.count();
+    if (count > 0 && !force) {
+      return this.getSystemDesignTopics();
+    }
+
+    const defaults: Array<{
+      slug: string;
+      title: string;
+      category: SystemDesignCategory;
+      description: string;
+      order: number;
+      questions: Array<{
+        title: string;
+        difficulty: Difficulty;
+        duration: string;
+        editorial: string;
+        order: number;
+      }>;
+    }> = [
+      {
+        slug: 'scalability-fundamentals',
+        title: '1. Scalability, Load Balancing & Caching',
+        category: SystemDesignCategory.FUNDAMENTALS,
+        description: 'Horizontal vs Vertical scaling, L4/L7 load balancing, consistent hashing & Redis caching.',
+        order: 1,
+        questions: [
+          {
+            title: 'Horizontal vs Vertical Scaling & Stateless Services',
+            difficulty: Difficulty.EASY,
+            duration: '15 min',
+            order: 1,
+            editorial: JSON.stringify({
+              tags: ['Stateless Tier', 'Auto-Scaling', 'Shared-Nothing'],
+              summary:
+                'Vertical scaling adds CPU/RAM to a single node with an upper hardware ceiling and SPOF, whereas horizontal scaling distributes traffic across stateless nodes behind a load balancer.',
+              keyPoints: [
+                'Keep application servers completely stateless by offloading session state to Redis or signed JWTs.',
+                'Use container orchestrators (Kubernetes HPA) to auto-scale replicas on CPU/RPS metrics.',
+                'Shared-nothing architecture eliminates cross-node coordination bottlenecks in the compute tier.',
+              ],
+              tradeOffTip:
+                'Always start with vertical scaling + read replicas for early simplicity, then transition to horizontal stateless tiers as QPS grows.',
+            }),
+          },
+          {
+            title: 'Consistent Hashing & Load Balancer Algorithms (L4 vs L7)',
+            difficulty: Difficulty.MEDIUM,
+            duration: '25 min',
+            order: 2,
+            editorial: JSON.stringify({
+              tags: ['Consistent Hashing', 'Virtual Nodes', 'L4 vs L7'],
+              summary:
+                'Consistent hashing maps both servers and request keys onto a hash ring so adding or removing a node only remaps O(K/N) keys instead of invalidating the entire cache cluster.',
+              keyPoints: [
+                'Virtual nodes (vnodes) assign 100–200 ring positions per physical host to prevent hot-spot skew.',
+                'L4 Load Balancers route TCP/UDP packets via fast NAT/DSR without inspecting application payloads.',
+                'L7 Load Balancers terminate TLS and route by HTTP path, headers, cookies, or gRPC method.',
+              ],
+              tradeOffTip:
+                'Mention Bounded-Load Consistent Hashing when asked how to protect a single hash ring shard from celebrity/hot-key traffic spikes.',
+            }),
+          },
+        ],
+      },
+      {
+        slug: 'message-queues-event-driven',
+        title: '2. Message Queues, Kafka & Event-Driven Architecture',
+        category: SystemDesignCategory.HLD,
+        description: 'Apache Kafka vs RabbitMQ, idempotency, Dead Letter Queues & Transactional Outbox.',
+        order: 2,
+        questions: [
+          {
+            title: 'Pub/Sub vs Point-to-Point Queues (Kafka vs RabbitMQ)',
+            difficulty: Difficulty.MEDIUM,
+            duration: '25 min',
+            order: 1,
+            editorial: JSON.stringify({
+              tags: ['Apache Kafka', 'RabbitMQ', 'Event-Driven'],
+              summary:
+                'Message queues decouple producers from consumers, absorb traffic bursts, and enable asynchronous fan-out across microservices.',
+              keyPoints: [
+                'Kafka is an append-only distributed commit log partitioned by key, supporting replayable streams.',
+                'RabbitMQ is a smart AMQP broker with flexible routing exchanges and per-message acknowledgments.',
+                'Ordering in Kafka is guaranteed strictly within a single partition.',
+              ],
+              tradeOffTip:
+                'Choose Kafka for high-throughput event streaming and replayability; choose RabbitMQ/SQS for task queues with complex retry routing.',
+            }),
+          },
+        ],
+      },
+      {
+        slug: 'lld-solid-design-patterns',
+        title: '3. Low-Level Design (LLD): SOLID & GoF Design Patterns',
+        category: SystemDesignCategory.LLD,
+        description: 'SOLID principles, Strategy/Factory/Builder patterns & thread-safe machine coding.',
+        order: 3,
+        questions: [
+          {
+            title: 'SOLID Principles with Production TypeScript/Java Examples',
+            difficulty: Difficulty.EASY,
+            duration: '20 min',
+            order: 1,
+            editorial: JSON.stringify({
+              tags: ['SOLID', 'Clean Architecture', 'Dependency Inversion'],
+              summary:
+                'SOLID principles guide object-oriented module design so systems remain testable, loosely coupled, and resilient to requirement changes.',
+              keyPoints: [
+                'Single Responsibility (SRP) & Open/Closed (OCP): Classes should have one reason to change.',
+                'Liskov Substitution (LSP) & Interface Segregation (ISP): Subtypes must honor base contracts.',
+                'Dependency Inversion (DIP): High-level domain policies depend on abstract interfaces.',
+              ],
+              tradeOffTip:
+                'Show how Dependency Inversion lets you swap a real Stripe Gateway with an InMemoryPaymentGateway in millisecond unit tests.',
+            }),
+          },
+        ],
+      },
+      {
+        slug: 'real-world-hld-case-studies',
+        title: '4. Real-World HLD Case Studies (URL Shortener, Chat, Judge0)',
+        category: SystemDesignCategory.CASE_STUDIES,
+        description: 'End-to-end production system blueprints at 100M+ DAU scale.',
+        order: 4,
+        questions: [
+          {
+            title: 'Design a Distributed URL Shortener (TinyURL) at 100M DAU',
+            difficulty: Difficulty.MEDIUM,
+            duration: '35 min',
+            order: 1,
+            editorial: JSON.stringify({
+              tags: ['Base62', 'Snowflake ID', '302 vs 301', '100M DAU'],
+              summary:
+                'A high-scale URL shortener generates collision-free 7-character Base62 aliases (62^7 = 3.5 trillion URLs) and serves read-heavy redirects with <10ms latency.',
+              keyPoints: [
+                'Use a distributed 64-bit Snowflake ID generator encoded into Base62.',
+                'Return HTTP 302 when click analytics tracking is required, or HTTP 301 + CDN caching for pure offload.',
+                'Cache the top 20% hot shortlinks in Redis backed by sharded NoSQL/Postgres storage.',
+              ],
+              tradeOffTip:
+                'Always compute the 7-character Base62 capacity math (62^7 ≈ 3.52T) on the whiteboard before drawing boxes.',
+            }),
+          },
+        ],
+      },
+    ];
+
+    for (const top of defaults) {
+      const upserted = await this.prisma.systemDesignTopic.upsert({
+        where: { slug: top.slug },
+        create: {
+          slug: top.slug,
+          title: top.title,
+          category: top.category,
+          description: top.description,
+          order: top.order,
+        },
+        update: {
+          title: top.title,
+          category: top.category,
+          description: top.description,
+          order: top.order,
+        },
+      });
+
+      const qCount = await this.prisma.systemDesignQuestion.count({ where: { topicId: upserted.id } });
+      if (qCount === 0) {
+        for (const q of top.questions) {
+          await this.prisma.systemDesignQuestion.create({
+            data: {
+              topicId: upserted.id,
+              title: q.title,
+              difficulty: q.difficulty,
+              duration: q.duration,
+              editorial: q.editorial,
+              order: q.order,
+            },
+          });
+        }
+      }
+    }
+
+    return this.prisma.systemDesignTopic.findMany({
+      include: { questions: { orderBy: { order: 'asc' } } },
       orderBy: [{ category: 'asc' }, { order: 'asc' }],
     });
   }
@@ -709,8 +1160,8 @@ export class AdminPracticeService {
     return this.findAllCoreSubjects();
   }
 
-  private findAllCoreSubjects() {
-    return this.prisma.coreSubject.findMany({
+  private async findAllCoreSubjects() {
+    const rawList = await this.prisma.coreSubject.findMany({
       include: {
         topics: {
           include: {
@@ -723,6 +1174,7 @@ export class AdminPracticeService {
       },
       orderBy: { order: 'asc' },
     });
+    return rawList.map((s) => hydrateSubjectForResponse(s));
   }
 
   async getCoreSubjects() {
@@ -737,16 +1189,32 @@ export class AdminPracticeService {
     slug: string;
     type: CoreSubjectType;
     title: string;
+    subtitle?: string;
     description?: string;
     icon?: string;
     order?: number;
+    status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+    tags?: string[];
+    customFields?: any[];
   }) {
-    return this.prisma.coreSubject.upsert({
+    const existing = await this.prisma.coreSubject.findUnique({
+      where: { type: data.type },
+    });
+    const prevMeta = parseSubjectMeta(existing?.description).meta;
+    const encodedDesc = serializeSubjectMeta(data.description || '', {
+      ...prevMeta,
+      subtitle: data.subtitle ?? prevMeta.subtitle,
+      status: data.status ?? prevMeta.status ?? 'PUBLISHED',
+      tags: data.tags ?? prevMeta.tags,
+      customFields: data.customFields ?? prevMeta.customFields,
+    });
+
+    const saved = await this.prisma.coreSubject.upsert({
       where: { type: data.type },
       update: {
         slug: data.slug,
         title: data.title,
-        description: data.description,
+        description: encodedDesc,
         icon: data.icon ?? 'Database',
         order: data.order ?? 0,
       },
@@ -754,26 +1222,62 @@ export class AdminPracticeService {
         slug: data.slug,
         type: data.type,
         title: data.title,
-        description: data.description,
+        description: encodedDesc,
         icon: data.icon ?? 'Database',
         order: data.order ?? 0,
       },
+      include: {
+        topics: { include: { questions: true } },
+      },
     });
+    return hydrateSubjectForResponse(saved);
   }
 
   async updateCoreSubject(
     id: string,
     data: {
+      slug?: string;
       title?: string;
+      subtitle?: string;
       description?: string;
       icon?: string;
       order?: number;
+      status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+      tags?: string[];
+      customFields?: any[];
     },
   ) {
-    return this.prisma.coreSubject.update({
-      where: { id },
-      data,
+    const existing = await this.prisma.coreSubject.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Core CS Subject not found');
+
+    const { cleanDescription: prevClean, meta: prevMeta } = parseSubjectMeta(existing.description);
+    const nextClean =
+      data.description !== undefined
+        ? parseSubjectMeta(data.description).cleanDescription
+        : prevClean;
+
+    const nextDesc = serializeSubjectMeta(nextClean, {
+      ...prevMeta,
+      ...(data.subtitle !== undefined ? { subtitle: data.subtitle } : {}),
+      ...(data.status !== undefined ? { status: data.status } : {}),
+      ...(data.tags !== undefined ? { tags: data.tags } : {}),
+      ...(data.customFields !== undefined ? { customFields: data.customFields } : {}),
     });
+
+    const updated = await this.prisma.coreSubject.update({
+      where: { id },
+      data: {
+        ...(data.slug ? { slug: data.slug } : {}),
+        ...(data.title ? { title: data.title } : {}),
+        description: nextDesc,
+        ...(data.icon ? { icon: data.icon } : {}),
+        ...(data.order !== undefined ? { order: data.order } : {}),
+      },
+      include: {
+        topics: { include: { questions: { orderBy: { order: 'asc' } } }, orderBy: { order: 'asc' } },
+      },
+    });
+    return hydrateSubjectForResponse(updated);
   }
 
   async deleteCoreSubject(id: string) {
@@ -782,13 +1286,59 @@ export class AdminPracticeService {
     });
   }
 
+  private async saveTopicMetaInSubject(
+    subjectId: string,
+    topicSlug: string,
+    metaPatch: BackendTopicMetadata,
+    oldSlug?: string,
+  ) {
+    const subj = await this.prisma.coreSubject.findUnique({ where: { id: subjectId } });
+    if (!subj) return;
+    const { cleanDescription, meta } = parseSubjectMeta(subj.description);
+    const topicMeta = { ...(meta.topicMeta || {}) };
+    const existingTm =
+      (oldSlug ? topicMeta[oldSlug] : undefined) || topicMeta[topicSlug] || {};
+    if (oldSlug && oldSlug !== topicSlug) {
+      delete topicMeta[oldSlug];
+    }
+    topicMeta[topicSlug] = {
+      ...existingTm,
+      ...(metaPatch.description !== undefined ? { description: metaPatch.description } : {}),
+      ...(metaPatch.estimatedDuration !== undefined
+        ? { estimatedDuration: metaPatch.estimatedDuration }
+        : {}),
+      ...(metaPatch.difficulty !== undefined ? { difficulty: metaPatch.difficulty } : {}),
+      ...(metaPatch.status !== undefined ? { status: metaPatch.status } : {}),
+      ...(metaPatch.tags !== undefined ? { tags: metaPatch.tags } : {}),
+      ...(metaPatch.prerequisites !== undefined ? { prerequisites: metaPatch.prerequisites } : {}),
+      ...(metaPatch.learningOutcomes !== undefined
+        ? { learningOutcomes: metaPatch.learningOutcomes }
+        : {}),
+      ...(metaPatch.customFields !== undefined ? { customFields: metaPatch.customFields } : {}),
+    };
+
+    const nextDesc = serializeSubjectMeta(cleanDescription, { ...meta, topicMeta });
+    await this.prisma.coreSubject.update({
+      where: { id: subjectId },
+      data: { description: nextDesc },
+    });
+  }
+
   async createCoreTopic(data: {
     subjectId: string;
     slug: string;
     title: string;
     order?: number;
+    description?: string;
+    estimatedDuration?: string;
+    difficulty?: 'EASY' | 'MEDIUM' | 'HARD' | 'MIXED';
+    status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+    tags?: string[];
+    prerequisites?: string[];
+    learningOutcomes?: string[];
+    customFields?: any[];
   }) {
-    return this.prisma.coreTopic.create({
+    const created = await this.prisma.coreTopic.create({
       data: {
         subjectId: data.subjectId,
         slug: data.slug,
@@ -799,6 +1349,29 @@ export class AdminPracticeService {
         questions: true,
       },
     });
+
+    await this.saveTopicMetaInSubject(data.subjectId, created.slug, {
+      description: data.description,
+      estimatedDuration: data.estimatedDuration,
+      difficulty: data.difficulty,
+      status: data.status,
+      tags: data.tags,
+      prerequisites: data.prerequisites,
+      learningOutcomes: data.learningOutcomes,
+      customFields: data.customFields,
+    });
+
+    return {
+      ...created,
+      description: data.description || '',
+      estimatedDuration: data.estimatedDuration || '30 min',
+      difficulty: data.difficulty || 'MIXED',
+      status: data.status || 'PUBLISHED',
+      tags: data.tags || [],
+      prerequisites: data.prerequisites || [],
+      learningOutcomes: data.learningOutcomes || [],
+      customFields: data.customFields || [],
+    };
   }
 
   async updateCoreTopic(
@@ -808,17 +1381,61 @@ export class AdminPracticeService {
       slug?: string;
       subjectId?: string;
       order?: number;
+      description?: string;
+      estimatedDuration?: string;
+      difficulty?: 'EASY' | 'MEDIUM' | 'HARD' | 'MIXED';
+      status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+      tags?: string[];
+      prerequisites?: string[];
+      learningOutcomes?: string[];
+      customFields?: any[];
     },
   ) {
-    return this.prisma.coreTopic.update({
+    const existing = await this.prisma.coreTopic.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Core CS Topic not found');
+
+    const updated = await this.prisma.coreTopic.update({
       where: { id },
-      data,
+      data: {
+        ...(data.title !== undefined ? { title: data.title } : {}),
+        ...(data.slug !== undefined ? { slug: data.slug } : {}),
+        ...(data.subjectId !== undefined ? { subjectId: data.subjectId } : {}),
+        ...(data.order !== undefined ? { order: data.order } : {}),
+      },
       include: {
         questions: {
           orderBy: { order: 'asc' },
         },
       },
     });
+
+    await this.saveTopicMetaInSubject(
+      updated.subjectId,
+      updated.slug,
+      {
+        description: data.description,
+        estimatedDuration: data.estimatedDuration,
+        difficulty: data.difficulty,
+        status: data.status,
+        tags: data.tags,
+        prerequisites: data.prerequisites,
+        learningOutcomes: data.learningOutcomes,
+        customFields: data.customFields,
+      },
+      existing.slug,
+    );
+
+    return {
+      ...updated,
+      description: data.description ?? '',
+      estimatedDuration: data.estimatedDuration ?? '30 min',
+      difficulty: data.difficulty ?? 'MIXED',
+      status: data.status ?? 'PUBLISHED',
+      tags: data.tags ?? [],
+      prerequisites: data.prerequisites ?? [],
+      learningOutcomes: data.learningOutcomes ?? [],
+      customFields: data.customFields ?? [],
+    };
   }
 
   async deleteCoreTopic(id: string) {
@@ -865,6 +1482,263 @@ export class AdminPracticeService {
     return this.prisma.coreQuestion.delete({
       where: { id },
     });
+  }
+
+  async parseCoreDocument(payload: {
+    fileName: string;
+    mimeType?: string;
+    base64Content: string;
+  }) {
+    if (!payload?.base64Content) {
+      throw new BadRequestException('Missing base64Content for document parsing');
+    }
+    const buf = Buffer.from(payload.base64Content, 'base64');
+    const lower = (payload.fileName || '').toLowerCase();
+
+    let extractedText = '';
+    let sourceFormat: 'JSON' | 'DOCX' | 'DOC' | 'PDF' | 'MARKDOWN' | 'TEXT' = 'TEXT';
+
+    if (lower.endsWith('.json')) {
+      extractedText = buf.toString('utf8');
+      sourceFormat = 'JSON';
+    } else if (lower.endsWith('.docx')) {
+      extractedText = extractDocxBufferServer(buf);
+      sourceFormat = 'DOCX';
+    } else if (lower.endsWith('.doc') || lower.endsWith('.rtf')) {
+      extractedText = extractLegacyDocBufferServer(buf);
+      sourceFormat = 'DOC';
+    } else if (lower.endsWith('.pdf')) {
+      extractedText = extractPdfBufferServer(buf);
+      sourceFormat = 'PDF';
+    } else if (lower.endsWith('.md')) {
+      extractedText = buf.toString('utf8');
+      sourceFormat = 'MARKDOWN';
+    } else {
+      extractedText = buf.toString('utf8');
+      sourceFormat = 'TEXT';
+    }
+
+    return {
+      fileName: payload.fileName,
+      sourceFormat,
+      extractedText,
+      characterCount: extractedText.length,
+    };
+  }
+
+  async bulkImportCoreItems(
+    items: Array<{
+      subjectType: CoreSubjectType;
+      subjectTitle?: string;
+      topicId?: string;
+      topicSlug: string;
+      topicTitle: string;
+      topicDescription?: string;
+      existingQuestionId?: string;
+      title: string;
+      difficulty: Difficulty;
+      explanation: string;
+      order?: number;
+    }>,
+    duplicateMode: 'update' | 'skip' | 'create_copy' = 'update',
+  ) {
+    if (!Array.isArray(items) || items.length === 0) {
+      throw new BadRequestException('No Core CS items provided for bulk import');
+    }
+
+    const defaultMetaByType: Record<
+      CoreSubjectType,
+      { slug: string; title: string; icon: string; order: number }
+    > = {
+      DBMS: { slug: 'dbms', title: 'DBMS & SQL Engine', icon: 'Database', order: 1 },
+      OS: { slug: 'os', title: 'Operating Systems', icon: 'Cpu', order: 2 },
+      CN: { slug: 'cn', title: 'Computer Networks', icon: 'Network', order: 3 },
+      OOPS: { slug: 'oops', title: 'OOPs & Low-Level CS', icon: 'Code2', order: 4 },
+    };
+
+    let importedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+    let createdTopicsCount = 0;
+
+    for (let i = 0; i < items.length; i++) {
+      const row = items[i]!;
+      const subjType = row.subjectType || CoreSubjectType.DBMS;
+      const subjDefaults = defaultMetaByType[subjType];
+
+      // 1. Resolve or upsert Subject
+      let subject = await this.prisma.coreSubject.findUnique({
+        where: { type: subjType },
+      });
+      if (!subject) {
+        subject = await this.prisma.coreSubject.create({
+          data: {
+            slug: subjDefaults.slug,
+            type: subjType,
+            title: row.subjectTitle || subjDefaults.title,
+            icon: subjDefaults.icon,
+            order: subjDefaults.order,
+          },
+        });
+      }
+
+      // 2. Resolve or create Syllabus Topic
+      let topic = row.topicId
+        ? await this.prisma.coreTopic.findUnique({ where: { id: row.topicId } })
+        : null;
+
+      const cleanTopicSlug = (
+        row.topicSlug ||
+        row.topicTitle ||
+        `${subjDefaults.slug}-module`
+      )
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '');
+
+      if (!topic) {
+        topic = await this.prisma.coreTopic.findUnique({ where: { slug: cleanTopicSlug } });
+      }
+      if (!topic) {
+        topic = await this.prisma.coreTopic.findFirst({
+          where: {
+            subjectId: subject.id,
+            title: { equals: row.topicTitle, mode: 'insensitive' },
+          },
+        });
+      }
+      if (!topic) {
+        const topicCount = await this.prisma.coreTopic.count({
+          where: { subjectId: subject.id },
+        });
+        topic = await this.prisma.coreTopic.create({
+          data: {
+            subjectId: subject.id,
+            slug: `${cleanTopicSlug}-${Date.now().toString().slice(-4)}`,
+            title: row.topicTitle || `${subject.title} Module`,
+            order: topicCount + 1,
+          },
+        });
+        createdTopicsCount++;
+        if (row.topicDescription) {
+          await this.saveTopicMetaInSubject(subject.id, topic.slug, {
+            description: row.topicDescription,
+          });
+        }
+      }
+
+      // 3. Check duplicate or existingQuestionId
+      const existingById = row.existingQuestionId
+        ? await this.prisma.coreQuestion.findUnique({ where: { id: row.existingQuestionId } })
+        : null;
+      const existingByTitle = !existingById
+        ? await this.prisma.coreQuestion.findFirst({
+            where: {
+              topicId: topic.id,
+              title: { equals: row.title, mode: 'insensitive' },
+            },
+          })
+        : null;
+
+      const targetExisting = existingById || existingByTitle;
+
+      if (targetExisting) {
+        if (duplicateMode === 'skip' && !existingById) {
+          skippedCount++;
+          continue;
+        }
+        if (duplicateMode === 'update' || existingById) {
+          await this.prisma.coreQuestion.update({
+            where: { id: targetExisting.id },
+            data: {
+              topicId: topic.id,
+              title: row.title,
+              difficulty: row.difficulty || Difficulty.MEDIUM,
+              explanation: row.explanation,
+              ...(row.order !== undefined ? { order: row.order } : {}),
+            },
+          });
+          updatedCount++;
+          continue;
+        }
+      }
+
+      const existingCountInTopic = await this.prisma.coreQuestion.count({
+        where: { topicId: topic.id },
+      });
+      await this.prisma.coreQuestion.create({
+        data: {
+          topicId: topic.id,
+          title:
+            targetExisting && duplicateMode === 'create_copy'
+              ? `${row.title} (Copy)`
+              : row.title,
+          difficulty: row.difficulty || Difficulty.MEDIUM,
+          explanation: row.explanation,
+          order: row.order ?? existingCountInTopic + 1,
+        },
+      });
+      importedCount++;
+    }
+
+    const subjects = await this.findAllCoreSubjects();
+    return {
+      importedCount,
+      updatedCount,
+      skippedCount,
+      createdTopicsCount,
+      totalProcessed: items.length,
+      subjects,
+    };
+  }
+
+  async reorderCoreStructure(payload: {
+    topics?: Array<{ id: string; subjectId?: string; order?: number; title?: string; slug?: string }>;
+    questions?: Array<{
+      id: string;
+      topicId?: string;
+      order?: number;
+      difficulty?: Difficulty;
+      title?: string;
+      explanation?: string;
+    }>;
+  }) {
+    if (Array.isArray(payload.topics)) {
+      for (const t of payload.topics) {
+        if (!t?.id) continue;
+        await this.prisma.coreTopic
+          .update({
+            where: { id: t.id },
+            data: {
+              ...(t.subjectId ? { subjectId: t.subjectId } : {}),
+              ...(t.order !== undefined ? { order: t.order } : {}),
+              ...(t.title ? { title: t.title } : {}),
+              ...(t.slug ? { slug: t.slug } : {}),
+            },
+          })
+          .catch(() => null);
+      }
+    }
+
+    if (Array.isArray(payload.questions)) {
+      for (const q of payload.questions) {
+        if (!q?.id) continue;
+        await this.prisma.coreQuestion
+          .update({
+            where: { id: q.id },
+            data: {
+              ...(q.topicId ? { topicId: q.topicId } : {}),
+              ...(q.order !== undefined ? { order: q.order } : {}),
+              ...(q.difficulty ? { difficulty: q.difficulty } : {}),
+              ...(q.title ? { title: q.title } : {}),
+              ...(q.explanation !== undefined ? { explanation: q.explanation } : {}),
+            },
+          })
+          .catch(() => null);
+      }
+    }
+
+    return this.findAllCoreSubjects();
   }
 }
 

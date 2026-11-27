@@ -167,10 +167,35 @@ export class AdminPracticeController {
     return this.practiceService.createDevModule(body);
   }
 
+  @Put('development/modules/:id')
+  @ApiOperation({ summary: 'Admin: Update development module & lessons' })
+  updateDevModule(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      trackId?: string;
+      title?: string;
+      duration?: string;
+      difficulty?: Difficulty;
+      tags?: string[];
+      totalLessons?: number;
+      order?: number;
+    },
+  ) {
+    return this.practiceService.updateDevModule(id, body);
+  }
+
   @Delete('development/modules/:id')
   @ApiOperation({ summary: 'Admin: Delete development module' })
   deleteDevModule(@Param('id') id: string) {
     return this.practiceService.deleteDevModule(id);
+  }
+
+  @Post('development/seed')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin: Seed default development tracks, capstones, modules & cheat sheets' })
+  seedDevCurriculum() {
+    return this.practiceService.ensureDevSeeded(true);
   }
 
   // ════════════════════════════════════════════════════════════════════════════
@@ -261,6 +286,13 @@ export class AdminPracticeController {
     return this.practiceService.deleteSystemDesignQuestion(id);
   }
 
+  @Post('system-design/seed')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin: Seed default System Design topics, blueprints, and quizzes' })
+  seedSystemDesignCurriculum() {
+    return this.practiceService.ensureSystemDesignSeeded(true);
+  }
+
   // ════════════════════════════════════════════════════════════════════════════
   // 3. CORE CS TRACK
   // ════════════════════════════════════════════════════════════════════════════
@@ -280,9 +312,13 @@ export class AdminPracticeController {
       slug: string;
       type: CoreSubjectType;
       title: string;
+      subtitle?: string;
       description?: string;
       icon?: string;
       order?: number;
+      status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+      tags?: string[];
+      customFields?: any[];
     },
   ) {
     return this.practiceService.createCoreSubject(body);
@@ -294,10 +330,15 @@ export class AdminPracticeController {
     @Param('id') id: string,
     @Body()
     body: {
+      slug?: string;
       title?: string;
+      subtitle?: string;
       description?: string;
       icon?: string;
       order?: number;
+      status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+      tags?: string[];
+      customFields?: any[];
     },
   ) {
     return this.practiceService.updateCoreSubject(id, body);
@@ -319,6 +360,14 @@ export class AdminPracticeController {
       slug: string;
       title: string;
       order?: number;
+      description?: string;
+      estimatedDuration?: string;
+      difficulty?: 'EASY' | 'MEDIUM' | 'HARD' | 'MIXED';
+      status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+      tags?: string[];
+      prerequisites?: string[];
+      learningOutcomes?: string[];
+      customFields?: any[];
     },
   ) {
     return this.practiceService.createCoreTopic(body);
@@ -328,7 +377,21 @@ export class AdminPracticeController {
   @ApiOperation({ summary: 'Admin: Update Core CS syllabus topic' })
   updateCoreTopic(
     @Param('id') id: string,
-    @Body() body: { title?: string; slug?: string; subjectId?: string; order?: number },
+    @Body()
+    body: {
+      title?: string;
+      slug?: string;
+      subjectId?: string;
+      order?: number;
+      description?: string;
+      estimatedDuration?: string;
+      difficulty?: 'EASY' | 'MEDIUM' | 'HARD' | 'MIXED';
+      status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+      tags?: string[];
+      prerequisites?: string[];
+      learningOutcomes?: string[];
+      customFields?: any[];
+    },
   ) {
     return this.practiceService.updateCoreTopic(id, body);
   }
@@ -375,6 +438,68 @@ export class AdminPracticeController {
   @ApiOperation({ summary: 'Admin: Delete Core CS question' })
   deleteCoreQuestion(@Param('id') id: string) {
     return this.practiceService.deleteCoreQuestion(id);
+  }
+
+  @Post('core/parse-document')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin: Extract structured text from DOCX, DOC, PDF, or JSON file' })
+  parseCoreDocument(
+    @Body()
+    body: {
+      fileName: string;
+      mimeType?: string;
+      base64Content: string;
+    },
+  ) {
+    return this.practiceService.parseCoreDocument(body);
+  }
+
+  @Post('core/bulk-import')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Admin: Bulk import or update Core CS topics, tutorials, custom fields, and quizzes',
+  })
+  bulkImportCoreItems(
+    @Body()
+    body: {
+      items: Array<{
+        subjectType: CoreSubjectType;
+        subjectTitle?: string;
+        topicId?: string;
+        topicSlug: string;
+        topicTitle: string;
+        topicDescription?: string;
+        existingQuestionId?: string;
+        title: string;
+        difficulty: Difficulty;
+        explanation: string;
+        order?: number;
+      }>;
+      duplicateMode?: 'update' | 'skip' | 'create_copy';
+    },
+  ) {
+    return this.practiceService.bulkImportCoreItems(body.items || [], body.duplicateMode || 'update');
+  }
+
+  @Put('core/reorder-structure')
+  @ApiOperation({
+    summary: 'Admin: Batch reorganize Core CS topics and chapters across the curriculum',
+  })
+  reorderCoreStructure(
+    @Body()
+    body: {
+      topics?: Array<{ id: string; subjectId?: string; order?: number; title?: string; slug?: string }>;
+      questions?: Array<{
+        id: string;
+        topicId?: string;
+        order?: number;
+        difficulty?: Difficulty;
+        title?: string;
+        explanation?: string;
+      }>;
+    },
+  ) {
+    return this.practiceService.reorderCoreStructure(body);
   }
 
   @Post('core/seed')

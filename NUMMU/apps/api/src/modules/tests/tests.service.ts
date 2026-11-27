@@ -268,7 +268,18 @@ export class TestsService {
       throw new NotFoundException(`Weekly Test "${slug}" not found or not available`);
     }
 
-    if (!isStaff) {
+    // An admin-reassigned (unlocked) attempt carries its own authoritative deadline,
+    // so it must be honoured even if the global test window has closed.
+    const existingGrant = await this.prisma.testAttempt.findUnique({
+      where: { testId_userId: { testId: test.id, userId } },
+      select: { status: true, expiresAt: true },
+    });
+    const hasActiveGrant =
+      !!existingGrant &&
+      existingGrant.status === TestAttemptStatus.IN_PROGRESS &&
+      new Date(existingGrant.expiresAt).getTime() > Date.now();
+
+    if (!isStaff && !hasActiveGrant) {
       if (test.startTime && new Date() < new Date(test.startTime)) {
         throw new BadRequestException('This test has not started yet.');
       }
@@ -1199,15 +1210,25 @@ export class TestsService {
             passed: true,
             tabSwitchCount: true,
             autoSubmitted: true,
+            expiresAt: true,
           },
         },
       },
       orderBy: { createdAt: 'desc' },
     });
 
+    const nowMs = Date.now();
     return tests.map((t) => {
-      const completed = t.attempts.filter((a) => a.status === TestAttemptStatus.SUBMITTED);
-      const passedCount = completed.filter((a) => a.passed).length;
+      const completed = t.attempts.filter(
+        (a) => a.status === TestAttemptStatus.SUBMITTED && !a.autoSubmitted,
+      );
+      const allCompleted = t.attempts.filter((a) => a.status === TestAttemptStatus.SUBMITTED);
+      const ongoing = t.attempts.filter(
+        (a) =>
+          a.status === TestAttemptStatus.IN_PROGRESS &&
+          (!a.expiresAt || new Date(a.expiresAt).getTime() > nowMs),
+      );
+      const passedCount = allCompleted.filter((a) => a.passed).length;
       const mcqList = Array.isArray((t as any).mcqQuestions) ? ((t as any).mcqQuestions as any[]) : [];
       return {
         ...t,
@@ -1216,12 +1237,14 @@ export class TestsService {
         codingCount: t.questions.length,
         totalQuestions: t.questions.length + mcqList.length,
         totalAttempts: t.attempts.length,
-        completedAttempts: completed.length,
+        completedAttempts: allCompleted.length,
+        ongoingAttempts: ongoing.length,
+        cleanCompletedAttempts: completed.length,
         autoSubmittedCount: t.attempts.filter((a) => a.autoSubmitted).length,
-        passRate: completed.length > 0 ? Math.round((passedCount / completed.length) * 100) : 0,
+        passRate: allCompleted.length > 0 ? Math.round((passedCount / allCompleted.length) * 100) : 0,
         averageScore:
-          completed.length > 0
-            ? Math.round(completed.reduce((acc, a) => acc + a.score, 0) / completed.length)
+          allCompleted.length > 0
+            ? Math.round(allCompleted.reduce((acc, a) => acc + a.score, 0) / allCompleted.length)
             : 0,
       };
     });
@@ -1598,47 +1621,95 @@ export class TestsService {
    * Admin view all student attempts for a test (with proctoring logs & per-question answers).
    */
   async getTestAttempts(testId: string) {
-    const attempts = await this.prisma.testAttempt.findMany({
-      where: { testId },
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            username: true,
-            email: true,
-            profile: { select: { college: true, gradYear: true } },
+    try {
+      const attempts = await this.prisma.testAttempt.findMany({
+        where: { testId },
+        include: {
+          user: {
+            select: {
+              id: true,
+              name: true,
+              username: true,
+              email: true,
+              profile: { select: { college: true, gradYear: true } },
+            },
+          },
+          answers: {
+            include: {
+              problem: { select: { id: true, title: true, slug: true, difficulty: true } },
+            },
+          },
+          violations: {
+            orderBy: { occurredAt: 'asc' },
           },
         },
-        answers: {
-          include: {
-            problem: { select: { id: true, title: true, slug: true, difficulty: true } },
-          },
-        },
-        violations: {
-          orderBy: { occurredAt: 'asc' },
-        },
-      },
-      orderBy: [{ score: 'desc' }, { startedAt: 'desc' }],
-    });
+        orderBy: [{ score: 'desc' }, { startedAt: 'desc' }],
+      });
 
-    return attempts.map((a) => ({
-      id: a.id,
-      user: a.user,
-      status: a.status,
-      score: a.score,
-      percentage: a.percentage,
-      passed: a.passed,
-      tabSwitchCount: a.tabSwitchCount,
-      fullscreenExitCount: a.fullscreenExitCount,
-      autoSubmitted: a.autoSubmitted,
-      terminationReason: a.terminationReason,
-      startedAt: a.startedAt,
-      expiresAt: a.expiresAt,
-      submittedAt: a.submittedAt,
-      answers: a.answers,
-      violations: a.violations,
-    }));
+      return attempts.map((a) => ({
+        id: a.id,
+        user: a.user,
+        status: a.status,
+        score: a.score,
+        percentage: a.percentage,
+        passed: a.passed,
+        tabSwitchCount: a.tabSwitchCount,
+        fullscreenExitCount: a.fullscreenExitCount,
+        autoSubmitted: a.autoSubmitted,
+        terminationReason: a.terminationReason,
+        startedAt: a.startedAt,
+        expiresAt: a.expiresAt,
+        submittedAt: a.submittedAt,
+        answers: a.answers,
+        violations: a.violations,
+      }));
+    } catch {
+      const attempts = await this.prisma.testAttempt.findMany({
+        where: { testId },
+        select: {
+          id: true,
+          status: true,
+          score: true,
+          percentage: true,
+          passed: true,
+          tabSwitchCount: true,
+          fullscreenExitCount: true,
+          autoSubmitted: true,
+          terminationReason: true,
+          startedAt: true,
+          expiresAt: true,
+          submittedAt: true,
+          user: {
+            select: {
+              id: true,
+              name: true,
+              username: true,
+              email: true,
+              profile: { select: { college: true, gradYear: true } },
+            },
+          },
+          answers: {
+            select: {
+              id: true,
+              code: true,
+              language: true,
+              status: true,
+              verdict: true,
+              testsPassed: true,
+              totalTests: true,
+              marksAwarded: true,
+              isSubmitted: true,
+              problem: { select: { id: true, title: true, slug: true, difficulty: true } },
+            },
+          },
+          violations: {
+            orderBy: { occurredAt: 'asc' },
+          },
+        },
+        orderBy: [{ score: 'desc' }, { startedAt: 'desc' }],
+      });
+      return attempts;
+    }
   }
 
   /**
@@ -1708,6 +1779,300 @@ export class TestsService {
       success: true,
       message: `Test "${test.title}" reassigned for ${updated.user.name || updated.user.email}. Proctoring strikes reset, status set to In Progress with ${extraMins} mins.`,
       attempt: updated,
+    };
+  }
+
+  /**
+   * Admin: look up students by User ID, email (mailId), username or name and
+   * return each match with their current attempt state for the given test.
+   */
+  async lookupStudentsForTest(testId: string, query: string) {
+    const test = await this.prisma.test.findUnique({
+      where: { id: testId },
+      select: { id: true, title: true, durationMinutes: true, maxTabSwitches: true },
+    });
+    if (!test) {
+      throw new NotFoundException('Test not found');
+    }
+
+    const q = (query || '').trim();
+    if (q.length < 2) {
+      return { test, students: [] };
+    }
+
+    const users = await this.prisma.user.findMany({
+      where: {
+        OR: [
+          { id: q },
+          { email: { equals: q, mode: 'insensitive' } },
+          { email: { contains: q, mode: 'insensitive' } },
+          { username: { contains: q, mode: 'insensitive' } },
+          { name: { contains: q, mode: 'insensitive' } },
+          { id: { startsWith: q } },
+        ],
+      },
+      select: {
+        id: true,
+        name: true,
+        username: true,
+        email: true,
+        role: true,
+        isActive: true,
+        profile: { select: { college: true, gradYear: true } },
+        testAttempts: {
+          where: { testId },
+          select: {
+            id: true,
+            status: true,
+            score: true,
+            percentage: true,
+            passed: true,
+            tabSwitchCount: true,
+            fullscreenExitCount: true,
+            autoSubmitted: true,
+            terminationReason: true,
+            startedAt: true,
+            expiresAt: true,
+            submittedAt: true,
+            _count: { select: { answers: true, violations: true } },
+          },
+        },
+      },
+      take: 15,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // Exact ID / email matches first
+    const lower = q.toLowerCase();
+    const rank = (u: { id: string; email: string }) =>
+      u.id === q || u.email.toLowerCase() === lower ? 0 : 1;
+
+    return {
+      test,
+      students: users
+        .sort((a, b) => rank(a) - rank(b))
+        .map((u) => {
+          const attempt = u.testAttempts[0] ?? null;
+          return {
+            id: u.id,
+            name: u.name,
+            username: u.username,
+            email: u.email,
+            role: u.role,
+            isActive: u.isActive,
+            college: u.profile?.college ?? null,
+            attempt: attempt
+              ? {
+                  id: attempt.id,
+                  status: attempt.status,
+                  score: attempt.score,
+                  percentage: attempt.percentage,
+                  passed: attempt.passed,
+                  tabSwitchCount: attempt.tabSwitchCount,
+                  fullscreenExitCount: attempt.fullscreenExitCount,
+                  autoSubmitted: attempt.autoSubmitted,
+                  terminationReason: attempt.terminationReason,
+                  startedAt: attempt.startedAt,
+                  expiresAt: attempt.expiresAt,
+                  submittedAt: attempt.submittedAt,
+                  answersCount: attempt._count.answers,
+                  violationsCount: attempt._count.violations,
+                }
+              : null,
+          };
+        }),
+    };
+  }
+
+  /**
+   * Admin: reassign the same test to a student identified by User ID or email.
+   *  - RESUME: unlock the existing attempt, keep saved code/MCQ answers, clear strikes.
+   *  - FRESH_RESET: wipe answers/violations and start a clean attempt.
+   * Works even if the student never started or the global test window has ended.
+   */
+  async reassignTestByStudent(
+    testId: string,
+    payload: {
+      identifier?: string;
+      userId?: string;
+      email?: string;
+      extraMinutes?: number;
+      mode?: 'RESUME' | 'FRESH_RESET';
+      notifyStudent?: boolean;
+    },
+  ) {
+    const test = await this.prisma.test.findUnique({
+      where: { id: testId },
+      select: { id: true, slug: true, title: true, durationMinutes: true },
+    });
+    if (!test) {
+      throw new NotFoundException('Test not found');
+    }
+
+    const userId = payload?.userId?.trim();
+    const email = payload?.email?.trim();
+    const identifier = payload?.identifier?.trim();
+    if (!userId && !email && !identifier) {
+      throw new BadRequestException('Provide a student User ID or email to reassign the test.');
+    }
+
+    const student = await this.prisma.user.findFirst({
+      where: userId
+        ? { id: userId }
+        : email
+          ? { email: { equals: email, mode: 'insensitive' } }
+          : {
+              OR: [
+                { id: identifier! },
+                { email: { equals: identifier!, mode: 'insensitive' } },
+                { username: { equals: identifier!, mode: 'insensitive' } },
+              ],
+            },
+      select: { id: true, name: true, email: true },
+    });
+    if (!student) {
+      throw new NotFoundException(
+        `No student found for "${userId || email || identifier}". Check the User ID or email.`,
+      );
+    }
+
+    const mode = payload?.mode === 'FRESH_RESET' ? 'FRESH_RESET' : 'RESUME';
+    const extraMins =
+      payload?.extraMinutes && payload.extraMinutes > 0
+        ? Math.min(Math.round(payload.extraMinutes), 24 * 60)
+        : test.durationMinutes;
+    const now = new Date();
+    const expiresAt = new Date(now.getTime() + extraMins * 60 * 1000);
+
+    const existing = await this.prisma.testAttempt.findUnique({
+      where: { testId_userId: { testId: test.id, userId: student.id } },
+      select: { id: true },
+    });
+
+    let attemptId: string;
+    let action: 'UNLOCKED' | 'RESET' | 'CREATED';
+
+    if (existing && mode === 'RESUME') {
+      await this.prisma.$transaction([
+        this.prisma.testViolation.deleteMany({ where: { attemptId: existing.id } }),
+        this.prisma.testAttempt.update({
+          where: { id: existing.id },
+          data: {
+            status: TestAttemptStatus.IN_PROGRESS,
+            tabSwitchCount: 0,
+            fullscreenExitCount: 0,
+            autoSubmitted: false,
+            terminationReason: null,
+            submittedAt: null,
+            expiresAt,
+          },
+        }),
+      ]);
+      attemptId = existing.id;
+      action = 'UNLOCKED';
+    } else if (existing) {
+      // Fresh reset: delete the old attempt (answers & violations cascade) so the
+      // student's next entry re-seeds boilerplate via startOrResumeAttempt.
+      await this.prisma.$transaction([
+        this.prisma.testAnswer.deleteMany({ where: { attemptId: existing.id } }),
+        this.prisma.testViolation.deleteMany({ where: { attemptId: existing.id } }),
+        this.prisma.testAttempt.update({
+          where: { id: existing.id },
+          data: {
+            status: TestAttemptStatus.IN_PROGRESS,
+            startedAt: now,
+            expiresAt,
+            submittedAt: null,
+            score: 0,
+            percentage: 0,
+            passed: false,
+            currentQuestion: 0,
+            tabSwitchCount: 0,
+            fullscreenExitCount: 0,
+            autoSubmitted: false,
+            terminationReason: null,
+            mcqAnswers: {},
+          },
+        }),
+      ]);
+      attemptId = existing.id;
+      action = 'RESET';
+    } else {
+      const created = await this.prisma.testAttempt.create({
+        data: {
+          testId: test.id,
+          userId: student.id,
+          startedAt: now,
+          expiresAt,
+          status: TestAttemptStatus.IN_PROGRESS,
+          currentQuestion: 0,
+        },
+        select: { id: true },
+      });
+      attemptId = created.id;
+      action = 'CREATED';
+    }
+
+    // Seed boilerplate drafts for attempts without answers (fresh reset / newly created)
+    if (action !== 'UNLOCKED') {
+      const questions = await this.prisma.testQuestionAssignment.findMany({
+        where: { testId: test.id },
+        select: { problem: { select: { id: true, boilerplate: true } } },
+      });
+      if (questions.length > 0) {
+        await this.prisma.testAnswer.createMany({
+          data: questions.map((q) => {
+            const bp = (q.problem.boilerplate as Record<string, string>) || {};
+            return {
+              attemptId,
+              problemId: q.problem.id,
+              code: bp['python'] || bp['python3'] || Object.values(bp)[0] || '',
+              language: 'python',
+              status: 'unanswered',
+              isMarkedForReview: false,
+              isSubmitted: false,
+            };
+          }),
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    let notified = false;
+    if (payload?.notifyStudent !== false) {
+      try {
+        await this.prisma.notification.create({
+          data: {
+            title: `Test reassigned: ${test.title}`,
+            description:
+              action === 'UNLOCKED'
+                ? `Your attempt for "${test.title}" has been unlocked. Your saved answers are kept and proctoring strikes were reset. You have ${extraMins} minutes to resume.`
+                : `"${test.title}" has been reassigned to you as a fresh attempt. You have ${extraMins} minutes once you start.`,
+            category: 'TESTS',
+            tag: 'Test',
+            isBroadcast: false,
+            userId: student.id,
+            linkUrl: `/dashboard/tests?test=${test.slug}`,
+          },
+        });
+        notified = true;
+      } catch (err) {
+        this.logger.warn(`Failed to notify student ${student.id} about reassignment: ${String(err)}`);
+      }
+    }
+
+    const verb =
+      action === 'UNLOCKED' ? 'unlocked (answers kept)' : action === 'RESET' ? 'reset to a fresh attempt' : 'assigned';
+    return {
+      success: true,
+      action,
+      mode,
+      attemptId,
+      expiresAt,
+      extraMinutes: extraMins,
+      notified,
+      student,
+      message: `"${test.title}" ${verb} for ${student.name || student.email} — ${extraMins} min window${notified ? ', student notified' : ''}.`,
     };
   }
 

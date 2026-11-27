@@ -6,7 +6,89 @@ export interface AdminQuizMcq {
   explanation: string;
 }
 
+export type CoreCustomFieldType = 'text' | 'textarea' | 'list' | 'code' | 'key_value' | 'url';
+
+export interface CoreCustomField {
+  id: string;
+  key: string;
+  label: string;
+  type: CoreCustomFieldType;
+  value: string;
+  language?: string;
+}
+
+export interface CoreCodeBlock {
+  id?: string;
+  title: string;
+  language: string;
+  code: string;
+  output?: string;
+}
+
+export interface CoreComparisonTable {
+  id: string;
+  title: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export type CoreSectionType =
+  | 'explanation'
+  | 'code'
+  | 'key_points'
+  | 'comparison_table'
+  | 'callout'
+  | 'custom_field';
+
+export type CoreCalloutVariant = 'interview_tip' | 'note' | 'warning' | 'complexity';
+
+export interface CoreContentSection {
+  id: string;
+  type: CoreSectionType;
+  title: string;
+  // For 'explanation' or 'callout' or 'custom_field'
+  content?: string;
+  paragraphs?: string[];
+  // For 'key_points' or list 'custom_field'
+  items?: string[];
+  // For 'code'
+  language?: string;
+  code?: string;
+  output?: string;
+  // For 'comparison_table'
+  headers?: string[];
+  rows?: string[][];
+  // For 'callout'
+  calloutVariant?: CoreCalloutVariant;
+  // For 'custom_field'
+  fieldKey?: string;
+  customFieldType?: CoreCustomFieldType;
+}
+
+export interface CoreTopicMetadata {
+  description?: string;
+  estimatedDuration?: string;
+  difficulty?: 'EASY' | 'MEDIUM' | 'HARD' | 'MIXED';
+  status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+  tags?: string[];
+  prerequisites?: string[];
+  learningOutcomes?: string[];
+  customFields?: CoreCustomField[];
+}
+
+export interface CoreSubjectExtendedMeta {
+  subtitle?: string;
+  status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+  tags?: string[];
+  customFields?: CoreCustomField[];
+  topicMeta?: Record<string, CoreTopicMetadata>;
+}
+
 export interface StructuredNotePayload {
+  slug?: string;
+  status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED';
+  xpReward?: number;
+  prerequisites?: string[];
   readTime: string;
   tags: string[];
   summary: string;
@@ -16,18 +98,148 @@ export interface StructuredNotePayload {
   passThreshold: number;
   passPercentage: number;
   quizQuestions: AdminQuizMcq[];
-  codeExample?: {
-    title: string;
-    language: string;
-    code: string;
-    output?: string;
+  codeExample?: CoreCodeBlock;
+  codeExamples?: CoreCodeBlock[];
+  comparisonTables?: CoreComparisonTable[];
+  customFields?: CoreCustomField[];
+  contentSections?: CoreContentSection[];
+}
+
+const META_MARKER = '\n<!--NUMU_CORE_META:';
+const META_END = '-->';
+
+export function slugifyCoreText(input: string): string {
+  return String(input || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Parses clean description + extended subject/topic metadata envelope from CoreSubject.description
+ */
+export function parseSubjectDescriptionEnvelope(rawDesc?: string | null): {
+  cleanDescription: string;
+  meta: CoreSubjectExtendedMeta;
+} {
+  if (!rawDesc) {
+    return { cleanDescription: '', meta: {} };
+  }
+  const idx = rawDesc.indexOf(META_MARKER);
+  if (idx === -1) {
+    return { cleanDescription: rawDesc, meta: {} };
+  }
+  const cleanDescription = rawDesc.slice(0, idx).trim();
+  const after = rawDesc.slice(idx + META_MARKER.length);
+  const endIdx = after.lastIndexOf(META_END);
+  const jsonPart = (endIdx >= 0 ? after.slice(0, endIdx) : after).trim();
+  try {
+    const parsed = JSON.parse(jsonPart);
+    return {
+      cleanDescription,
+      meta: parsed && typeof parsed === 'object' ? (parsed as CoreSubjectExtendedMeta) : {},
+    };
+  } catch {
+    return { cleanDescription, meta: {} };
+  }
+}
+
+export function serializeSubjectDescriptionEnvelope(
+  cleanDescription: string,
+  meta?: CoreSubjectExtendedMeta,
+): string {
+  const base = (cleanDescription || '').trim();
+  if (!meta) return base;
+  const hasContent =
+    Boolean(meta.subtitle) ||
+    (meta.status && meta.status !== 'PUBLISHED') ||
+    (Array.isArray(meta.tags) && meta.tags.length > 0) ||
+    (Array.isArray(meta.customFields) && meta.customFields.length > 0) ||
+    (meta.topicMeta && Object.keys(meta.topicMeta).length > 0);
+  if (!hasContent) return base;
+  return `${base}${META_MARKER}${JSON.stringify(meta)}${META_END}`;
+}
+
+export function hydrateSubjectWithMeta(subject: any): any {
+  const { cleanDescription, meta } = parseSubjectDescriptionEnvelope(subject?.description);
+  const topicMetaMap = meta.topicMeta || {};
+  const hydratedTopics = (subject?.topics || []).map((t: any) => {
+    const tm: CoreTopicMetadata = {
+      ...(topicMetaMap[t.slug] || {}),
+      ...(topicMetaMap[t.id] || {}),
+      ...(t.description !== undefined ? { description: t.description } : {}),
+      ...(t.estimatedDuration !== undefined ? { estimatedDuration: t.estimatedDuration } : {}),
+      ...(t.difficulty !== undefined ? { difficulty: t.difficulty } : {}),
+      ...(t.status !== undefined ? { status: t.status } : {}),
+      ...(Array.isArray(t.tags) ? { tags: t.tags } : {}),
+      ...(Array.isArray(t.prerequisites) ? { prerequisites: t.prerequisites } : {}),
+      ...(Array.isArray(t.learningOutcomes) ? { learningOutcomes: t.learningOutcomes } : {}),
+      ...(Array.isArray(t.customFields) ? { customFields: t.customFields } : {}),
+    };
+    return {
+      ...t,
+      description: tm.description || '',
+      estimatedDuration: tm.estimatedDuration || '30 min',
+      difficulty: tm.difficulty || 'MIXED',
+      status: tm.status || 'PUBLISHED',
+      tags: tm.tags || [],
+      prerequisites: tm.prerequisites || [],
+      learningOutcomes: tm.learningOutcomes || [],
+      customFields: tm.customFields || [],
+    };
+  });
+
+  return {
+    ...subject,
+    description: cleanDescription,
+    subtitle: subject?.subtitle ?? meta.subtitle ?? '',
+    status: subject?.status ?? meta.status ?? 'PUBLISHED',
+    tags: subject?.tags ?? meta.tags ?? [],
+    customFields: subject?.customFields ?? meta.customFields ?? [],
+    _metaEnvelope: meta,
+    topics: hydratedTopics,
   };
 }
 
+export function buildSubjectDescriptionWithTopicMeta(subject: any): string {
+  const topicMeta: Record<string, CoreTopicMetadata> = {};
+  (subject?.topics || []).forEach((t: any) => {
+    const key = t.slug || t.id;
+    if (!key) return;
+    topicMeta[key] = {
+      ...(t.description ? { description: t.description } : {}),
+      ...(t.estimatedDuration ? { estimatedDuration: t.estimatedDuration } : {}),
+      ...(t.difficulty ? { difficulty: t.difficulty } : {}),
+      ...(t.status ? { status: t.status } : {}),
+      ...(Array.isArray(t.tags) && t.tags.length > 0 ? { tags: t.tags } : {}),
+      ...(Array.isArray(t.prerequisites) && t.prerequisites.length > 0
+        ? { prerequisites: t.prerequisites }
+        : {}),
+      ...(Array.isArray(t.learningOutcomes) && t.learningOutcomes.length > 0
+        ? { learningOutcomes: t.learningOutcomes }
+        : {}),
+      ...(Array.isArray(t.customFields) && t.customFields.length > 0
+        ? { customFields: t.customFields }
+        : {}),
+    };
+  });
+
+  const cleanDesc = parseSubjectDescriptionEnvelope(subject?.description).cleanDescription;
+  return serializeSubjectDescriptionEnvelope(cleanDesc, {
+    subtitle: subject?.subtitle || undefined,
+    status: subject?.status || 'PUBLISHED',
+    tags: Array.isArray(subject?.tags) ? subject.tags : undefined,
+    customFields: Array.isArray(subject?.customFields) ? subject.customFields : undefined,
+    topicMeta,
+  });
+}
+
 export function buildDefaultAdminQuiz(title = 'this topic'): AdminQuizMcq[] {
+  const baseTs = Date.now();
   return [
     {
-      id: `q-${Date.now()}-1`,
+      id: `q-${baseTs}-1`,
       question: `What is the primary architectural guarantee of ${title}?`,
       options: [
         'Correctness, low latency, and safe concurrency under production load',
@@ -39,7 +251,7 @@ export function buildDefaultAdminQuiz(title = 'this topic'): AdminQuizMcq[] {
       explanation: `${title} ensures correctness, predictable latency, and safe concurrency in production systems.`,
     },
     {
-      id: `q-${Date.now()}-2`,
+      id: `q-${baseTs}-2`,
       question: `Which engineering trade-off is most important when designing ${title}?`,
       options: [
         'Throughput & tail latency vs memory overhead and consistency guarantees',
@@ -48,10 +260,11 @@ export function buildDefaultAdminQuiz(title = 'this topic'): AdminQuizMcq[] {
         'Variable name character length',
       ],
       correctIndex: 0,
-      explanation: 'Evaluating latency, throughput, memory footprint, and consistency trade-offs is key in systems interviews.',
+      explanation:
+        'Evaluating latency, throughput, memory footprint, and consistency trade-offs is key in systems interviews.',
     },
     {
-      id: `q-${Date.now()}-3`,
+      id: `q-${baseTs}-3`,
       question: `How does ${title} maintain stability under high concurrent contention?`,
       options: [
         'Through synchronization primitives, snapshots/indexing, or bounded queues',
@@ -60,10 +273,11 @@ export function buildDefaultAdminQuiz(title = 'this topic'): AdminQuizMcq[] {
         'By disabling network interfaces',
       ],
       correctIndex: 0,
-      explanation: 'Production systems use MVCC snapshots, indexing, or synchronization locks to coordinate concurrent access.',
+      explanation:
+        'Production systems use MVCC snapshots, indexing, or synchronization locks to coordinate concurrent access.',
     },
     {
-      id: `q-${Date.now()}-4`,
+      id: `q-${baseTs}-4`,
       question: `Which metric best validates the efficiency of ${title} in production?`,
       options: [
         'Execution plans, cache/TLB hit ratios, and p99 response latency',
@@ -72,10 +286,11 @@ export function buildDefaultAdminQuiz(title = 'this topic'): AdminQuizMcq[] {
         'Color of the terminal background',
       ],
       correctIndex: 0,
-      explanation: 'Profiling execution plans, cache hit ratios, and p99 latency verifies real-world system efficiency.',
+      explanation:
+        'Profiling execution plans, cache hit ratios, and p99 latency verifies real-world system efficiency.',
     },
     {
-      id: `q-${Date.now()}-5`,
+      id: `q-${baseTs}-5`,
       question: `What is the recommended way to explain ${title} in a technical interview?`,
       options: [
         'Define the core concept, walk through an internal example, and contrast key trade-offs',
@@ -84,9 +299,243 @@ export function buildDefaultAdminQuiz(title = 'this topic'): AdminQuizMcq[] {
         'Avoid concrete production examples',
       ],
       correctIndex: 0,
-      explanation: 'A structured definition -> internal mechanics -> concrete example -> trade-offs demonstrates mastery.',
+      explanation:
+        'A structured definition -> internal mechanics -> concrete example -> trade-offs demonstrates mastery.',
     },
   ];
+}
+
+/**
+ * Converts legacy flat StructuredNotePayload fields into ordered modular CoreContentSection[]
+ * when `contentSections` is not yet populated.
+ */
+export function buildSectionsFromPayload(
+  payload: Partial<StructuredNotePayload>,
+  fallbackTitle = '',
+): CoreContentSection[] {
+  if (Array.isArray(payload.contentSections) && payload.contentSections.length > 0) {
+    return payload.contentSections;
+  }
+
+  const sections: CoreContentSection[] = [];
+  let idx = 1;
+
+  if (Array.isArray(payload.detailedExplanation) && payload.detailedExplanation.length > 0) {
+    sections.push({
+      id: `sec-exp-${idx++}`,
+      type: 'explanation',
+      title: 'How It Works Under the Hood',
+      paragraphs: payload.detailedExplanation,
+      content: payload.detailedExplanation.join('\n\n'),
+    });
+  }
+
+  const codeBlocks: CoreCodeBlock[] =
+    Array.isArray(payload.codeExamples) && payload.codeExamples.length > 0
+      ? payload.codeExamples
+      : payload.codeExample?.code
+        ? [payload.codeExample]
+        : [];
+
+  codeBlocks.forEach((cb) => {
+    if (cb && cb.code) {
+      sections.push({
+        id: cb.id || `sec-code-${idx++}`,
+        type: 'code',
+        title: cb.title || `Example: ${fallbackTitle || 'Technical Walkthrough'}`,
+        language: cb.language || 'sql',
+        code: cb.code,
+        output: cb.output || '',
+      });
+    }
+  });
+
+  if (Array.isArray(payload.comparisonTables)) {
+    payload.comparisonTables.forEach((tbl) => {
+      if (tbl && Array.isArray(tbl.headers) && tbl.headers.length > 0) {
+        sections.push({
+          id: tbl.id || `sec-tbl-${idx++}`,
+          type: 'comparison_table',
+          title: tbl.title || 'Technical Comparison',
+          headers: tbl.headers,
+          rows: tbl.rows || [],
+        });
+      }
+    });
+  }
+
+  if (Array.isArray(payload.keyPoints) && payload.keyPoints.length > 0) {
+    sections.push({
+      id: `sec-kp-${idx++}`,
+      type: 'key_points',
+      title: 'Key Technical Rules & Takeaways',
+      items: payload.keyPoints,
+    });
+  }
+
+  if (payload.interviewTip && payload.interviewTip.trim()) {
+    sections.push({
+      id: `sec-tip-${idx++}`,
+      type: 'callout',
+      calloutVariant: 'interview_tip',
+      title: 'Interviewer Pro-Tip',
+      content: payload.interviewTip.trim(),
+    });
+  }
+
+  if (Array.isArray(payload.customFields)) {
+    payload.customFields.forEach((cf) => {
+      if (cf && (cf.label || cf.value)) {
+        sections.push({
+          id: cf.id || `sec-cf-${idx++}`,
+          type: 'custom_field',
+          title: cf.label || cf.key || 'Additional Section',
+          fieldKey: cf.key || slugifyCoreText(cf.label || 'field'),
+          customFieldType: cf.type || 'text',
+          content: cf.value || '',
+          language: cf.language || 'text',
+        });
+      }
+    });
+  }
+
+  return sections;
+}
+
+/**
+ * Synchronizes modular `contentSections` back into canonical fields (`detailedExplanation`,
+ * `keyPoints`, `codeExample`, `codeExamples`, `comparisonTables`, `interviewTip`, `customFields`)
+ * so both new modular views and legacy views stay 100% consistent.
+ */
+export function serializeStructuredNote(
+  input: Partial<StructuredNotePayload> & { title?: string },
+): string {
+  const title = input.title || 'Core CS Concept';
+  const quizQuestions =
+    Array.isArray(input.quizQuestions) && input.quizQuestions.length > 0
+      ? input.quizQuestions
+      : buildDefaultAdminQuiz(title);
+
+  const passThreshold = Math.max(
+    1,
+    Math.min(quizQuestions.length, Number(input.passThreshold) || 4),
+  );
+  const passPercentage = Math.round((passThreshold / Math.max(1, quizQuestions.length)) * 100);
+
+  const sections = Array.isArray(input.contentSections)
+    ? input.contentSections
+    : buildSectionsFromPayload(input, title);
+
+  const detailedExplanation: string[] = [];
+  const keyPoints: string[] = [];
+  const codeExamples: CoreCodeBlock[] = [];
+  const comparisonTables: CoreComparisonTable[] = [];
+  const customFieldsFromSections: CoreCustomField[] = [];
+  let interviewTip = input.interviewTip?.trim() || '';
+
+  sections.forEach((sec) => {
+    if (sec.type === 'explanation') {
+      const paras =
+        Array.isArray(sec.paragraphs) && sec.paragraphs.length > 0
+          ? sec.paragraphs
+          : (sec.content || '')
+              .split(/\n\s*\n/)
+              .map((p) => p.trim())
+              .filter(Boolean);
+      detailedExplanation.push(...paras);
+    } else if (sec.type === 'key_points') {
+      const pts =
+        Array.isArray(sec.items) && sec.items.length > 0
+          ? sec.items
+          : (sec.content || '')
+              .split('\n')
+              .map((l) => l.trim().replace(/^[-•*]\s*/, ''))
+              .filter(Boolean);
+      keyPoints.push(...pts);
+    } else if (sec.type === 'code' && (sec.code || '').trim()) {
+      codeExamples.push({
+        id: sec.id,
+        title: sec.title || `Example: ${title}`,
+        language: sec.language || 'sql',
+        code: (sec.code || '').trim(),
+        ...(sec.output?.trim() ? { output: sec.output.trim() } : {}),
+      });
+    } else if (sec.type === 'comparison_table' && Array.isArray(sec.headers) && sec.headers.length > 0) {
+      comparisonTables.push({
+        id: sec.id,
+        title: sec.title || 'Comparison Table',
+        headers: sec.headers,
+        rows: Array.isArray(sec.rows) ? sec.rows : [],
+      });
+    } else if (sec.type === 'callout') {
+      if ((sec.calloutVariant === 'interview_tip' || !sec.calloutVariant) && sec.content?.trim()) {
+        if (!interviewTip) interviewTip = sec.content.trim();
+      }
+    } else if (sec.type === 'custom_field' && (sec.content?.trim() || (sec.items && sec.items.length > 0))) {
+      customFieldsFromSections.push({
+        id: sec.id,
+        key: sec.fieldKey || slugifyCoreText(sec.title || 'custom'),
+        label: sec.title || 'Custom Field',
+        type: sec.customFieldType || 'text',
+        value:
+          sec.customFieldType === 'list' && Array.isArray(sec.items)
+            ? sec.items.join('\n')
+            : sec.content || '',
+        ...(sec.language ? { language: sec.language } : {}),
+      });
+    }
+  });
+
+  // Merge explicit standalone customFields (avoiding duplicate IDs)
+  const mergedCustomFields: CoreCustomField[] = [...customFieldsFromSections];
+  if (Array.isArray(input.customFields)) {
+    input.customFields.forEach((cf) => {
+      if (cf && (cf.label || cf.value) && !mergedCustomFields.some((m) => m.id === cf.id)) {
+        mergedCustomFields.push(cf);
+      }
+    });
+  }
+
+  const finalDetailed =
+    detailedExplanation.length > 0
+      ? detailedExplanation
+      : Array.isArray(input.detailedExplanation)
+        ? input.detailedExplanation
+        : [];
+  const finalKeyPoints =
+    keyPoints.length > 0 ? keyPoints : Array.isArray(input.keyPoints) ? input.keyPoints : [];
+  const finalCodeExamples =
+    codeExamples.length > 0
+      ? codeExamples
+      : Array.isArray(input.codeExamples) && input.codeExamples.length > 0
+        ? input.codeExamples
+        : input.codeExample?.code
+          ? [input.codeExample]
+          : [];
+
+  const payload: StructuredNotePayload = {
+    slug: input.slug || slugifyCoreText(title),
+    status: input.status || 'PUBLISHED',
+    xpReward: typeof input.xpReward === 'number' ? input.xpReward : 20,
+    prerequisites: Array.isArray(input.prerequisites) ? input.prerequisites : [],
+    readTime: input.readTime?.trim() || '5 min',
+    tags:
+      Array.isArray(input.tags) && input.tags.length > 0 ? input.tags : ['Core CS', 'Interview'],
+    summary: input.summary?.trim() || '',
+    detailedExplanation: finalDetailed,
+    keyPoints: finalKeyPoints,
+    ...(finalCodeExamples[0] ? { codeExample: finalCodeExamples[0] } : {}),
+    ...(finalCodeExamples.length > 0 ? { codeExamples: finalCodeExamples } : {}),
+    ...(comparisonTables.length > 0 ? { comparisonTables } : {}),
+    ...(mergedCustomFields.length > 0 ? { customFields: mergedCustomFields } : {}),
+    contentSections: sections,
+    interviewTip,
+    passThreshold,
+    passPercentage,
+    quizQuestions,
+  };
+
+  return JSON.stringify(payload);
 }
 
 export function parseQuestionExplanation(
@@ -96,25 +545,35 @@ export function parseQuestionExplanation(
   const defaultQuiz = buildDefaultAdminQuiz(fallbackTitle || 'Core CS Concept');
 
   if (!rawExplanation) {
-    return {
+    const empty: StructuredNotePayload = {
+      slug: slugifyCoreText(fallbackTitle),
+      status: 'PUBLISHED',
+      xpReward: 20,
+      prerequisites: [],
       readTime: '5 min',
       tags: ['Core CS'],
       summary: fallbackTitle
         ? `Core computer science concept covering ${fallbackTitle} and its production trade-offs.`
         : '',
+      detailedExplanation: [],
       keyPoints: [],
       interviewTip: '',
       passThreshold: 4,
       passPercentage: 80,
       quizQuestions: defaultQuiz,
+      contentSections: [],
     };
+    return empty;
   }
   try {
     const parsed = JSON.parse(rawExplanation);
     if (
       parsed &&
       typeof parsed === 'object' &&
-      ('summary' in parsed || 'keyPoints' in parsed || 'quizQuestions' in parsed)
+      ('summary' in parsed ||
+        'keyPoints' in parsed ||
+        'quizQuestions' in parsed ||
+        'contentSections' in parsed)
     ) {
       const quizList =
         Array.isArray(parsed.quizQuestions) && parsed.quizQuestions.length > 0
@@ -129,8 +588,24 @@ export function parseQuestionExplanation(
           ? parsed.passPercentage
           : Math.round((threshold / Math.max(1, quizList.length)) * 100);
 
-      return {
-        readTime: typeof parsed.readTime === 'string' && parsed.readTime ? parsed.readTime : '5 min',
+      const codeExamples: CoreCodeBlock[] =
+        Array.isArray(parsed.codeExamples) && parsed.codeExamples.length > 0
+          ? parsed.codeExamples
+          : parsed.codeExample && typeof parsed.codeExample === 'object' && parsed.codeExample.code
+            ? [parsed.codeExample]
+            : [];
+
+      const basePayload: StructuredNotePayload = {
+        slug:
+          typeof parsed.slug === 'string' && parsed.slug
+            ? parsed.slug
+            : slugifyCoreText(fallbackTitle),
+        status:
+          parsed.status === 'DRAFT' || parsed.status === 'ARCHIVED' ? parsed.status : 'PUBLISHED',
+        xpReward: typeof parsed.xpReward === 'number' ? parsed.xpReward : 20,
+        prerequisites: Array.isArray(parsed.prerequisites) ? parsed.prerequisites : [],
+        readTime:
+          typeof parsed.readTime === 'string' && parsed.readTime ? parsed.readTime : '5 min',
         tags: Array.isArray(parsed.tags) ? parsed.tags : ['Core CS'],
         summary: typeof parsed.summary === 'string' ? parsed.summary : '',
         detailedExplanation: Array.isArray(parsed.detailedExplanation)
@@ -141,10 +616,21 @@ export function parseQuestionExplanation(
         passThreshold: threshold,
         passPercentage: pct,
         quizQuestions: quizList,
-        ...(parsed.codeExample && typeof parsed.codeExample === 'object'
-          ? { codeExample: parsed.codeExample }
+        ...(codeExamples[0] ? { codeExample: codeExamples[0] } : {}),
+        ...(codeExamples.length > 0 ? { codeExamples } : {}),
+        ...(Array.isArray(parsed.comparisonTables)
+          ? { comparisonTables: parsed.comparisonTables }
+          : {}),
+        ...(Array.isArray(parsed.customFields) ? { customFields: parsed.customFields } : {}),
+        ...(Array.isArray(parsed.contentSections)
+          ? { contentSections: parsed.contentSections }
           : {}),
       };
+
+      if (!basePayload.contentSections || basePayload.contentSections.length === 0) {
+        basePayload.contentSections = buildSectionsFromPayload(basePayload, fallbackTitle);
+      }
+      return basePayload;
     }
   } catch {
     // Plain text explanation fallback
@@ -153,16 +639,23 @@ export function parseQuestionExplanation(
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean);
-  return {
+  const plainPayload: StructuredNotePayload = {
+    slug: slugifyCoreText(fallbackTitle),
+    status: 'PUBLISHED',
+    xpReward: 20,
+    prerequisites: [],
     readTime: '5 min',
     tags: ['Core CS'],
     summary: lines[0] || rawExplanation,
+    detailedExplanation: lines.length > 1 ? lines.slice(1) : [],
     keyPoints: lines.slice(1).map((l) => l.replace(/^[-•*]\s*/, '')),
     interviewTip: '',
     passThreshold: 4,
     passPercentage: 80,
     quizQuestions: defaultQuiz,
   };
+  plainPayload.contentSections = buildSectionsFromPayload(plainPayload, fallbackTitle);
+  return plainPayload;
 }
 
 export const LOCAL_CORE_CACHE_KEY = 'numu_core_cs_subjects_v1';
@@ -173,15 +666,23 @@ export const DEFAULT_FALLBACK_SUBJECTS = [
     slug: 'dbms',
     type: 'DBMS',
     title: 'DBMS & SQL Engine',
-    description: 'Indexing, ACID transactions, MVCC concurrency, normalization & SQL query execution plans.',
+    description:
+      'Indexing, ACID transactions, MVCC concurrency, normalization & SQL query execution plans.',
     icon: 'Database',
     order: 1,
+    status: 'PUBLISHED',
     topics: [
       {
         id: 'core-dbms',
         subjectId: 'subj-dbms',
         slug: 'dbms-acid-indexing-sql',
-        title: '1. DBMS & SQL (Indexing, ACID, Normalization & Joins)',
+        title: 'Transactions, Indexing, Normalization & SQL Analytics',
+        description:
+          'Foundational relational storage internals, B+ Tree indexes, ACID isolation levels, schema normalization, and window queries.',
+        estimatedDuration: '45 min',
+        difficulty: 'MIXED',
+        status: 'PUBLISHED',
+        tags: ['ACID', 'B+ Trees', 'Normalization', 'Window SQL'],
         order: 1,
         questions: [
           {
@@ -279,15 +780,23 @@ export const DEFAULT_FALLBACK_SUBJECTS = [
     slug: 'os',
     type: 'OS',
     title: 'Operating Systems',
-    description: 'Processes, threads, CPU scheduling algorithms, virtual memory paging, TLB & deadlock prevention.',
+    description:
+      'Processes, threads, CPU scheduling algorithms, virtual memory paging, TLB & deadlock prevention.',
     icon: 'Cpu',
     order: 2,
+    status: 'PUBLISHED',
     topics: [
       {
         id: 'core-os',
         subjectId: 'subj-os',
         slug: 'os-processes-threads-memory',
-        title: '2. Operating Systems (Processes, Threads, Deadlocks & Memory)',
+        title: 'Processes, Threads, CPU Scheduling, Deadlocks & Virtual Memory',
+        description:
+          'Kernel process management, CFS thread scheduling, mutex/semaphore synchronization, and virtual memory paging.',
+        estimatedDuration: '45 min',
+        difficulty: 'MIXED',
+        status: 'PUBLISHED',
+        tags: ['Processes', 'CFS', 'Deadlocks', 'TLB'],
         order: 1,
         questions: [
           {
@@ -375,15 +884,23 @@ export const DEFAULT_FALLBACK_SUBJECTS = [
     slug: 'cn',
     type: 'CN',
     title: 'Computer Networks',
-    description: 'OSI & TCP/IP protocol stacks, 3-way handshake, congestion control, DNS resolution, TLS 1.3 & HTTP/3 QUIC.',
+    description:
+      'OSI & TCP/IP protocol stacks, 3-way handshake, congestion control, DNS resolution, TLS 1.3 & HTTP/3 QUIC.',
     icon: 'Network',
     order: 3,
+    status: 'PUBLISHED',
     topics: [
       {
         id: 'core-cn',
         subjectId: 'subj-cn',
         slug: 'cn-osi-tcp-http-dns',
-        title: '3. Computer Networks (OSI, TCP/IP, HTTP/3, DNS & TLS)',
+        title: 'OSI Layers, TCP/IP Reliability, DNS, TLS 1.3 & HTTP/3',
+        description:
+          'End-to-end networking protocols from Ethernet frames and TCP congestion control up to DNS, TLS 1.3, and QUIC.',
+        estimatedDuration: '35 min',
+        difficulty: 'MIXED',
+        status: 'PUBLISHED',
+        tags: ['OSI', 'TCP/IP', 'TLS 1.3', 'HTTP/3'],
         order: 1,
         questions: [
           {
@@ -450,15 +967,23 @@ export const DEFAULT_FALLBACK_SUBJECTS = [
     slug: 'oops',
     type: 'OOPS',
     title: 'OOPs & Low-Level CS',
-    description: 'Encapsulation, abstraction, polymorphism, virtual method tables (vtable/vptr), SOLID & composition.',
+    description:
+      'Encapsulation, abstraction, polymorphism, virtual method tables (vtable/vptr), SOLID & composition.',
     icon: 'Code2',
     order: 4,
+    status: 'PUBLISHED',
     topics: [
       {
         id: 'core-oops',
         subjectId: 'subj-oops',
         slug: 'oops-pillars-vtables-solid',
-        title: '4. Object-Oriented Programming (Encapsulation, Polymorphism & VTables)',
+        title: 'OOP Pillars, Virtual Method Tables (vtable) & SOLID Principles',
+        description:
+          'Object-oriented memory layout, dynamic dispatch via vtables, abstract contracts, and SOLID architecture.',
+        estimatedDuration: '30 min',
+        difficulty: 'MIXED',
+        status: 'PUBLISHED',
+        tags: ['OOP', 'vtable', 'SOLID', 'Composition'],
         order: 1,
         questions: [
           {

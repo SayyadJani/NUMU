@@ -7,6 +7,7 @@
 
 import { envConfig } from '../config/env';
 import { ApiError, NetworkError } from './errors';
+import { emitServerStatus } from '@numu/ui';
 
 export interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined> | undefined;
@@ -124,6 +125,13 @@ export class ApiClient {
 
       // Handle non-2xx responses
       if (!response.ok) {
+        if (response.status === 502 || response.status === 503 || response.status === 504) {
+          emitServerStatus({
+            online: false,
+            statusCode: response.status,
+            reason: `Backend gateway unavailable (HTTP ${response.status} on ${path})`,
+          });
+        }
         // Attempt automatic single-flight token refresh on 401 for authenticated application calls (if not already retrying)
         if (
           !_isRetry &&
@@ -156,6 +164,7 @@ export class ApiClient {
       }
 
       // Empty response (e.g. 204 No Content)
+      emitServerStatus({ online: true });
       if (response.status === 204) {
         return {} as T;
       }
@@ -177,9 +186,12 @@ export class ApiClient {
         });
       }
 
-      throw new NetworkError(
-        error instanceof Error ? error.message : 'Network request failed'
-      );
+      const msg = error instanceof Error ? error.message : 'Network request failed';
+      emitServerStatus({
+        online: false,
+        reason: msg,
+      });
+      throw new NetworkError(msg);
     }
   }
 

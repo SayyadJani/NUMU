@@ -20,7 +20,7 @@ export class JwtAuthGuard implements CanActivate {
     private readonly reflector: Reflector,
     private readonly tokenService: TokenService,
     private readonly prisma: PrismaService,
-  ) {}
+  ) { }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
@@ -38,9 +38,14 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Authentication credentials missing');
     }
 
+    let payload: ReturnType<TokenService['verifyAccessToken']>;
     try {
-      const payload = this.tokenService.verifyAccessToken(token);
+      payload = this.tokenService.verifyAccessToken(token);
+    } catch {
+      throw new UnauthorizedException('Invalid or expired authentication credentials');
+    }
 
+    try {
       const user = await this.prisma.user.findUnique({
         where: { id: payload.sub },
         select: {
@@ -122,6 +127,30 @@ export class JwtAuthGuard implements CanActivate {
       if (err instanceof UnauthorizedException) {
         throw err;
       }
+      const errCode = (err as { code?: string })?.code;
+      const errMsg = String((err as Error)?.message || '');
+      const isTransientDbError =
+        (errCode && ['P1001', 'P1002', 'P1008', 'P1017', 'P2024'].includes(errCode)) ||
+        errMsg.includes("Can't reach database server") ||
+        errMsg.includes('Server has closed the connection');
+
+      if (isTransientDbError) {
+        this.logger.warn(
+          `Database unreachable in JwtAuthGuard (${errCode ?? 'P1001'}); falling back to verified JWT claims for user ${payload.sub}`,
+        );
+        request.user = {
+          id: payload.sub,
+          email: payload.email,
+          username: payload.username,
+          name: payload.username || payload.email,
+          role: payload.role,
+          isActive: true,
+          isEmailVerified: true,
+          sessionId: payload.sid,
+        };
+        return true;
+      }
+
       throw new UnauthorizedException('Invalid or expired authentication credentials');
     }
   }

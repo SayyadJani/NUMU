@@ -152,4 +152,14 @@ export class CreateProblemDto {
   @IsEnum(ExecutionMode)
   @IsOptional()
   executionMode?: ExecutionMode;
+
+  @ApiPropertyOptional({ default: false, description: 'If true, hidden from public practice catalog and reserved for tests/assessments' })
+  @IsBoolean()
+  @IsOptional()
+  isTestOnly?: boolean;
+
+  @ApiPropertyOptional({ example: 'Week 12 • Graph Assessment', description: 'Optional week, test name, or slug tag for test-only questions' })
+  @IsString()
+  @IsOptional()
+  testTag?: string;
 }

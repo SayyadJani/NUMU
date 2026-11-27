@@ -43,4 +43,9 @@ export class ProblemQueryDto {
   @IsEnum(ContentStatus)
   @IsOptional()
   status?: ContentStatus;
+
+  @ApiPropertyOptional({ enum: ['all', 'practice', 'test'], description: 'Filter by bank scope (Admins/Trainers only)' })
+  @IsString()
+  @IsOptional()
+  scope?: 'all' | 'practice' | 'test';
 }

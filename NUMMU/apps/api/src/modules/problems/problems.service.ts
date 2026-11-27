@@ -51,8 +51,17 @@ export class ProblemsService {
       // Privileged callers can see drafts unless explicitly filtered out
       where.status = { not: ContentStatus.ARCHIVED };
     } else {
-      // Public / Students can only ever see PUBLISHED content
+      // Public / Students can only ever see PUBLISHED practice content
       where.status = ContentStatus.PUBLISHED;
+      (where as any).isTestOnly = false;
+    }
+
+    if (isPrivileged) {
+      if (query.scope === 'practice') {
+        (where as any).isTestOnly = false;
+      } else if (query.scope === 'test') {
+        (where as any).isTestOnly = true;
+      }
     }
 
     // 2. Difficulty filter
@@ -71,12 +80,13 @@ export class ProblemsService {
       };
     }
 
-    // 4. Safe search on title or slug
+    // 4. Safe search on title, slug, or testTag
     if (query.search && query.search.trim().length > 0) {
       const q = query.search.trim();
       where.OR = [
         { title: { contains: q, mode: 'insensitive' } },
         { slug: { contains: q.toLowerCase(), mode: 'insensitive' } },
+        ...((isPrivileged ? [{ testTag: { contains: q, mode: 'insensitive' } }] : []) as any[]),
       ];
     }
 
@@ -90,47 +100,81 @@ export class ProblemsService {
       orderBy = { acceptanceRate: 'asc' };
     }
 
-    // Execute count and bounded projection in parallel
-    const [total, items] = await Promise.all([
-      this.prisma.problem.count({ where }),
-      this.prisma.problem.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy,
+    // Execute count and bounded projection in parallel (with fallback if Prisma client or DB lacks isTestOnly/testTag)
+    const baseSelect = {
+      id: true,
+      slug: true,
+      title: true,
+      difficulty: true,
+      status: true,
+      acceptanceRate: true,
+      createdAt: true,
+      _count: {
         select: {
-          id: true,
-          slug: true,
-          title: true,
-          difficulty: true,
-          status: true,
-          acceptanceRate: true,
-          createdAt: true,
-          _count: {
+          testCases: true,
+          submissions: true,
+          examples: true,
+        },
+      },
+      topics: {
+        select: {
+          isPrimary: true,
+          topic: {
             select: {
-              testCases: true,
-              submissions: true,
-              examples: true,
-            },
-          },
-          topics: {
-            select: {
-              isPrimary: true,
-              topic: {
-                select: {
-                  slug: true,
-                  name: true,
-                },
-              },
+              slug: true,
+              name: true,
             },
           },
         },
-      }),
-    ]);
+      },
+    };
+
+    let total: number;
+    let items: any[];
+    try {
+      [total, items] = await Promise.all([
+        this.prisma.problem.count({ where }),
+        this.prisma.problem.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy,
+          select: {
+            ...baseSelect,
+            isTestOnly: true,
+            testTag: true,
+          } as any,
+        }),
+      ]);
+    } catch (err) {
+      if (
+        err instanceof Prisma.PrismaClientValidationError ||
+        String((err as Error)?.message || '').includes('isTestOnly') ||
+        String((err as Error)?.message || '').includes('testTag')
+      ) {
+        const legacyWhere: Prisma.ProblemWhereInput = { ...where };
+        delete (legacyWhere as any).isTestOnly;
+        if (Array.isArray(legacyWhere.OR)) {
+          legacyWhere.OR = legacyWhere.OR.filter((clause: any) => !('testTag' in clause));
+        }
+        [total, items] = await Promise.all([
+          this.prisma.problem.count({ where: legacyWhere }),
+          this.prisma.problem.findMany({
+            where: legacyWhere,
+            skip,
+            take: limit,
+            orderBy,
+            select: baseSelect,
+          }),
+        ]);
+      } else {
+        throw err;
+      }
+    }
 
     // Format response matching shared ProblemListItem shape
-    const formattedItems = items.map((p) => {
-      const primaryTopicObj = p.topics.find((t) => t.isPrimary)?.topic || p.topics[0]?.topic || null;
+    const formattedItems = (items as any[]).map((p: any) => {
+      const primaryTopicObj = p.topics?.find((t: any) => t.isPrimary)?.topic || p.topics?.[0]?.topic || null;
       return {
         id: p.id,
         slug: p.slug,
@@ -138,10 +182,12 @@ export class ProblemsService {
         difficulty: p.difficulty,
         status: p.status,
         acceptanceRate: p.acceptanceRate,
+        isTestOnly: (p as any).isTestOnly ?? false,
+        testTag: (p as any).testTag ?? null,
         primaryTopic: primaryTopicObj
           ? { slug: primaryTopicObj.slug, name: primaryTopicObj.name }
           : null,
-        topics: p.topics.map((t) => ({ slug: t.topic.slug, name: t.topic.name })),
+        topics: (p.topics || []).map((t: any) => ({ slug: t.topic.slug, name: t.topic.name })),
         testCasesCount: p._count?.testCases ?? 0,
         submissionsCount: p._count?.submissions ?? 0,
         examplesCount: p._count?.examples ?? 0,
@@ -245,6 +291,8 @@ export class ProblemsService {
       boilerplate: problem.boilerplate as Record<string, string>,
       solutions: problem.solutions || [],
       acceptanceRate: problem.acceptanceRate,
+      isTestOnly: (problem as any).isTestOnly ?? false,
+      testTag: (problem as any).testTag ?? null,
       topics: (problem.topics || []).map((pt) => ({
         slug: pt.topic?.slug || '',
         name: pt.topic?.name || '',
@@ -283,21 +331,35 @@ export class ProblemsService {
     const primarySlug = dto.primaryTopicSlug?.toLowerCase().trim() || topics[0]?.slug;
 
     await this.prisma.$transaction(async (tx) => {
-      const problem = await tx.problem.create({
-        data: {
-          title: dto.title.trim(),
-          slug,
-          difficulty: dto.difficulty,
-          status: dto.status || ContentStatus.DRAFT,
-          description: dto.description.trim(),
-          constraints: dto.constraints || [],
-          hints: dto.hints || [],
-          editorial: dto.editorial?.trim() || null,
-          boilerplate: (dto.boilerplate as Prisma.InputJsonValue) || {},
-          ...(dto.executionMode && { executionMode: dto.executionMode }),
-          authorId,
-        },
-      });
+      const baseData = {
+        title: dto.title.trim(),
+        slug,
+        difficulty: dto.difficulty,
+        status: dto.status || ContentStatus.DRAFT,
+        description: dto.description.trim(),
+        constraints: dto.constraints || [],
+        hints: dto.hints || [],
+        editorial: dto.editorial?.trim() || null,
+        boilerplate: (dto.boilerplate as Prisma.InputJsonValue) || {},
+        ...(dto.executionMode && { executionMode: dto.executionMode }),
+        authorId,
+      };
+      let problem: { id: string };
+      try {
+        problem = await tx.problem.create({
+          data: {
+            ...baseData,
+            ...(dto.isTestOnly !== undefined && { isTestOnly: dto.isTestOnly }),
+            ...(dto.testTag !== undefined && { testTag: dto.testTag?.trim() || null }),
+          } as any,
+        });
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientValidationError) {
+          problem = await tx.problem.create({ data: baseData as any });
+        } else {
+          throw err;
+        }
+      }
 
       // Link topics
       for (const t of topics) {
@@ -385,22 +447,35 @@ export class ProblemsService {
     const targetSlug = dto.slug ? dto.slug.toLowerCase().trim() : problem.slug;
 
     await this.prisma.$transaction(async (tx) => {
-      await tx.problem.update({
-        where: { id },
-        data: {
-          ...(dto.title !== undefined && { title: dto.title.trim() }),
-          ...(dto.slug !== undefined && { slug: dto.slug.toLowerCase().trim() }),
-          ...(dto.difficulty !== undefined && { difficulty: dto.difficulty }),
-          ...(dto.status !== undefined && { status: dto.status }),
-          ...(dto.description !== undefined && { description: dto.description.trim() }),
-          ...(dto.constraints !== undefined && { constraints: dto.constraints }),
-          ...(dto.hints !== undefined && { hints: dto.hints }),
-          ...(dto.editorial !== undefined && { editorial: dto.editorial?.trim() || null }),
-          ...(dto.boilerplate !== undefined && {
-            boilerplate: dto.boilerplate as Prisma.InputJsonValue,
-          }),
-        },
-      });
+      const baseUpdate = {
+        ...(dto.title !== undefined && { title: dto.title.trim() }),
+        ...(dto.slug !== undefined && { slug: dto.slug.toLowerCase().trim() }),
+        ...(dto.difficulty !== undefined && { difficulty: dto.difficulty }),
+        ...(dto.status !== undefined && { status: dto.status }),
+        ...(dto.description !== undefined && { description: dto.description.trim() }),
+        ...(dto.constraints !== undefined && { constraints: dto.constraints }),
+        ...(dto.hints !== undefined && { hints: dto.hints }),
+        ...(dto.editorial !== undefined && { editorial: dto.editorial?.trim() || null }),
+        ...(dto.boilerplate !== undefined && {
+          boilerplate: dto.boilerplate as Prisma.InputJsonValue,
+        }),
+      };
+      try {
+        await tx.problem.update({
+          where: { id },
+          data: {
+            ...baseUpdate,
+            ...(dto.isTestOnly !== undefined && { isTestOnly: dto.isTestOnly }),
+            ...(dto.testTag !== undefined && { testTag: dto.testTag?.trim() || null }),
+          } as any,
+        });
+      } catch (err) {
+        if (err instanceof Prisma.PrismaClientValidationError) {
+          await tx.problem.update({ where: { id }, data: baseUpdate as any });
+        } else {
+          throw err;
+        }
+      }
 
       // Update topic mappings if provided
       if (dto.topicSlugs && dto.topicSlugs.length > 0) {

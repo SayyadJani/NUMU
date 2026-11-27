@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState, useRef, useCallback, use } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import type { OnMount } from '@monaco-editor/react';
 
@@ -158,8 +159,16 @@ interface ProblemPageProps {
 export default function ProblemDetailPage({ params }: ProblemPageProps) {
   const resolvedParams = use(params);
   const slug = resolvedParams.slug;
-  const { user, isAuthenticated } = useAuth();
+  const router = useRouter();
+  const { user, isAuthenticated, loading: authLoading } = useAuth();
   const { isDark, toggleTheme } = useTheme();
+
+  // Redirect unauthenticated users immediately before rendering the IDE
+  useEffect(() => {
+    if (!authLoading && !isAuthenticated) {
+      router.replace(`/login?callbackUrl=${encodeURIComponent(`/dashboard/dsa/problems/${slug}`)}`);
+    }
+  }, [authLoading, isAuthenticated, router, slug]);
 
   const [problem, setProblem] = useState<ProblemDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -232,8 +241,10 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
     }
   }, [user?.id, slug, selectedLang]);
 
-  // Load problem details & restore saved draft
+  // Load problem details & restore saved draft (only when authenticated)
   useEffect(() => {
+    if (authLoading || !isAuthenticated) return;
+
     let mounted = true;
     setLoading(true);
     setError(null);
@@ -288,10 +299,12 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
         clearTimeout(autosaveTimerRef.current);
       }
     };
-  }, [slug, user?.id]);
+  }, [slug, user?.id, authLoading, isAuthenticated]);
 
-  // Fetch all problems list for quick problem switcher drawer
+  // Fetch all problems list for quick problem switcher drawer (only when authenticated)
   useEffect(() => {
+    if (authLoading || !isAuthenticated) return;
+
     let mounted = true;
     setLoadingProblems(true);
     dsaService
@@ -309,7 +322,7 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [authLoading, isAuthenticated]);
 
   // Flush before unload
   useEffect(() => {
@@ -440,9 +453,7 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
   // Run code against sample test cases (automatically opens console)
   const handleRunCode = async () => {
     if (!isAuthenticated) {
-      setIsConsoleOpen(true);
-      setActiveTab('console');
-      setExecutionError('You must be signed in to run or submit code. Please log in to continue.');
+      router.replace(`/login?callbackUrl=${encodeURIComponent(`/dashboard/dsa/problems/${slug}`)}`);
       return;
     }
 
@@ -516,9 +527,7 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
   // Submit code for full 10-testcase evaluation (automatically opens console)
   const handleSubmitCode = async () => {
     if (!isAuthenticated) {
-      setIsConsoleOpen(true);
-      setActiveTab('console');
-      setExecutionError('You must be signed in to submit code. Please log in to continue.');
+      router.replace(`/login?callbackUrl=${encodeURIComponent(`/dashboard/dsa/problems/${slug}`)}`);
       return;
     }
 
@@ -615,6 +624,18 @@ export default function ProblemDetailPage({ params }: ProblemPageProps) {
 
     return matchesSearch && matchesDiff;
   });
+
+  // Prevent opening the IDE if auth check is in progress or user is not signed in
+  if (authLoading || !isAuthenticated) {
+    return (
+      <div className="w-full h-screen flex flex-col items-center justify-center bg-[#f8fafc] gap-2.5 text-slate-500">
+        <Loader2 className="w-6 h-6 animate-spin text-[#0b5c39]" />
+        <p className="text-xs font-semibold text-slate-600">
+          {authLoading ? 'Verifying session...' : 'Redirecting to login...'}
+        </p>
+      </div>
+    );
+  }
 
   return (
     <div

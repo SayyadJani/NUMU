@@ -298,6 +298,8 @@ model Problem {
   outputFormat   String?          @map("output_format") @db.Text
   comparatorType String           @default("EXACT") @map("comparator_type")
   acceptanceRate Float            @default(0.0) @map("acceptance_rate")
+  isTestOnly     Boolean          @default(false) @map("is_test_only")
+  testTag        String?          @map("test_tag")
   authorId       String           @map("author_id")
   author         User             @relation(fields: [authorId], references: [id], onDelete: Restrict)
   topics         ProblemTopic[]
@@ -314,6 +316,7 @@ model Problem {
 
   @@index([status, difficulty])
   @@index([status, createdAt])
+  @@index([isTestOnly, status])
   @@index([authorId])
   @@map("problems")
 }

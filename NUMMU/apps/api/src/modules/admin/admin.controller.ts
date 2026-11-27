@@ -406,4 +406,41 @@ export class AdminController {
   ) {
     return this.studentTrackingService.getAdminTopicsAnalyticsSummary(user, batchId);
   }
+
+  @Get('analytics/dashboard-intelligence')
+  @ApiOperation({
+    summary:
+      'Admin: Executive dashboard intelligence (7d/30d/90d trends, WoW deltas, 4-track funnel, bottlenecks, batch readiness, exam attendance radar, and Judge0 health)',
+  })
+  getDashboardIntelligence(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('days') days?: string,
+    @Query('batchId') batchId?: string,
+    @Query('gradYear') gradYear?: string,
+  ) {
+    return this.adminService.getDashboardIntelligence(user, {
+      days: days ? Number(days) : undefined,
+      batchId: batchId || undefined,
+      gradYear: gradYear ? Number(gradYear) : undefined,
+    });
+  }
+
+  @Post('analytics/nudge-students')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: 'Admin: Send targeted in-app intervention nudges/reminders to flagged students',
+  })
+  nudgeStudents(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body()
+    body: {
+      userIds: string[];
+      title: string;
+      message: string;
+      linkUrl?: string;
+      category?: 'ASSIGNMENTS' | 'TESTS' | 'SYSTEM';
+    },
+  ) {
+    return this.adminService.nudgeStudents(user, body);
+  }
 }

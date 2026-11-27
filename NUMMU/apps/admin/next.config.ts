@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   distDir: process.env['NEXT_DIST_DIR'] || '.next',
   reactStrictMode: true,
   poweredByHeader: false,
-  transpilePackages: ['@numu/database', '@numu/types'],
+  transpilePackages: ['@numu/database', '@numu/types', '@numu/ui'],
   experimental: {
     optimizePackageImports: ['lucide-react'],
   },

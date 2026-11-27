@@ -411,27 +411,11 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
                 </span>
               </div>
 
-              <div className="flex items-center gap-1.5">
-                {(['core-cs', 'questions', 'system-design', 'development', 'tests'] as const).map(
-                  (tabId) => {
-                    const nav = ADMIN_NAV_ITEMS.find((n) => n.id === tabId);
-                    if (!nav) return null;
-                    const isCurrent = isRouteActive(nav.href);
-                    return (
-                      <Link
-                        key={tabId}
-                        href={nav.href}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
-                          isCurrent
-                            ? 'bg-[#0b5c39] text-white'
-                            : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
-                        }`}
-                      >
-                        {nav.label}
-                      </Link>
-                    );
-                  },
-                )}
+              <div className="flex items-center gap-2 text-[11px] text-slate-400 font-semibold">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 text-[#0b5c39] border border-emerald-200/80 font-bold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                  {user.role.replace(/_/g, ' ')}
+                </span>
               </div>
             </div>
           </div>

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { hydrateSubjectForResponse } from '../admin/core-cs-bulk.helper';
 
 @Injectable()
 export class PracticeService {
@@ -230,7 +231,7 @@ export class PracticeService {
   // ─── Core CS Track ──────────────────────────────────────────────────────────
 
   async getCoreSubjects() {
-    return this.prisma.coreSubject.findMany({
+    const raw = await this.prisma.coreSubject.findMany({
       include: {
         topics: {
           include: {
@@ -243,6 +244,9 @@ export class PracticeService {
       },
       orderBy: { order: 'asc' },
     });
+    return raw
+      .map((s) => hydrateSubjectForResponse(s, { publishedOnly: true }))
+      .filter((s) => !s.status || s.status === 'PUBLISHED');
   }
 
   // ─── Idempotent Student Practice Activity Event Tracking ────────────────────

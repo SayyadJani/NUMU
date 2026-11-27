@@ -1,4 +1,3 @@
-export * from './ProfileHeader';
 export * from './ProfileSidebar';
 export * from './ProfileStatsBar';
 export * from './ProfileTabsNav';
@@ -7,10 +6,8 @@ export * from './tabs/OverviewTab';
 export * from './tabs/DsaTab';
 export * from './tabs/DevelopmentTab';
 export * from './tabs/ProjectsTab';
-export * from './tabs/ContestsTab';
 export * from './tabs/TestsTab';
 export * from './tabs/ActivityTab';
-export * from './tabs/AchievementsTab';
 export * from './tabs/DsaSubmissionModal';
 export * from './tabs/ProjectDetailModal';
 export * from './ProfileSkeleton';

@@ -3,6 +3,7 @@ import {
   ConflictException,
   UnauthorizedException,
   BadRequestException,
+  ServiceUnavailableException,
   Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -212,18 +213,21 @@ export class AuthService {
     const REFRESH_GRACE_PERIOD_MS = 15 * 1000; // 15-second grace window for concurrent requests
     const MAX_ROTATION_ATTEMPTS = 2;
 
-    for (let attempt = 1; attempt <= MAX_ROTATION_ATTEMPTS; attempt++) {
-      const now = Date.now();
+    try {
+      for (let attempt = 1; attempt <= MAX_ROTATION_ATTEMPTS; attempt++) {
+        const now = Date.now();
 
-      const tokenRecord = await this.prisma.refreshToken.findUnique({
-        where: { tokenHash },
-        include: {
-          session: true,
-          user: {
-            include: { profile: true },
-          },
-        },
-      });
+        const tokenRecord = await this.prisma.withRetry(() =>
+          this.prisma.refreshToken.findUnique({
+            where: { tokenHash },
+            include: {
+              session: true,
+              user: {
+                include: { profile: true },
+              },
+            },
+          }),
+        );
 
       if (!tokenRecord) {
         throw new UnauthorizedException('Invalid or expired refresh token');
@@ -423,6 +427,25 @@ export class AuthService {
 
       // If rotation failed due to concurrency race, retry loop will re-read state (strictly bounded to 2 attempts)
       this.logger.warn(`Refresh conflict on token ${tokenRecord.id}. Retrying bounded read (attempt ${attempt}/${MAX_ROTATION_ATTEMPTS})...`);
+    }
+    } catch (err) {
+      if (err instanceof UnauthorizedException) {
+        throw err;
+      }
+      if (
+        (err instanceof Prisma.PrismaClientKnownRequestError &&
+          ['P1001', 'P1002', 'P1008', 'P1017', 'P2024'].includes(err.code)) ||
+        err instanceof Prisma.PrismaClientInitializationError ||
+        String((err as Error)?.message || '').includes("Can't reach database server")
+      ) {
+        this.logger.warn(
+          `Database temporarily unreachable during token refresh (${(err as { code?: string })?.code ?? 'P1001'}). Returning 503 without revoking session.`,
+        );
+        throw new ServiceUnavailableException(
+          'Database connection temporarily unavailable. Please retry in a moment.',
+        );
+      }
+      throw err;
     }
 
     throw new UnauthorizedException('Refresh token rotation conflict. Please log in again.');

@@ -1,8 +1,6 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { DashboardSidebar } from '@/components/dashboard/dashboard-sidebar';
-import { DashboardHeader } from '@/components/dashboard/dashboard-header';
 import { PageHeader } from '@/components/ui/page-header';
 import { Button } from '@/components/ui/button';
 import { Modal } from '@/components/ui/modal';
@@ -76,13 +74,8 @@ export default function ProjectsPage() {
   });
 
   return (
-    <div className="min-h-screen bg-[#fbfcfd] flex">
-      <DashboardSidebar />
-
-      <div className="flex-1 flex flex-col min-w-0">
-        <DashboardHeader />
-
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 pt-[80px] max-w-7xl w-full mx-auto space-y-6">
+    <>
+      <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 max-w-7xl w-full mx-auto space-y-6">
           <PageHeader
             title="Projects & Capstone Hub"
             description="Build real-world, industry-standard portfolio systems with step-by-step milestones, code reviews, and live previews."
@@ -217,7 +210,6 @@ export default function ProjectsPage() {
             </div>
           )}
         </main>
-      </div>
 
       {/* New Project Modal */}
       <Modal
@@ -285,6 +277,6 @@ export default function ProjectsPage() {
           </div>
         </form>
       </Modal>
-    </div>
+    </>
   );
 }

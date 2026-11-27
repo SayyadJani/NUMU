@@ -65,7 +65,7 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
     this.authToken = this.configService.get<string>('JUDGE0_AUTH_TOKEN') || '';
     this.timeoutMs = Number(this.configService.get<number>('JUDGE0_TIMEOUT_MS')) || 15000;
     this.pollIntervalMs =
-      Number(this.configService.get<number>('JUDGE0_POLL_INTERVAL_MS')) || 500;
+      Number(this.configService.get<number>('JUDGE0_POLL_INTERVAL_MS')) || 350;
     this.maxPollAttempts =
       Number(this.configService.get<number>('JUDGE0_MAX_POLL_ATTEMPTS')) || 60;
   }
@@ -80,54 +80,152 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
 
   /**
    * Submits a batch of test cases for evaluation (used for formal 'Submit Code').
-   * Dispatches all test case jobs concurrently.
+   * Uses Judge0's native POST /submissions/batch endpoint (single HTTP call for up to 20 test cases)
+   * with fallback to parallel single dispatch.
    */
   async submitBatch(jobs: ExecutionJob[]): Promise<{ tokens: string[] }> {
-    const tokens: string[] = [];
-    for (const job of jobs) {
-      try {
-        const token = await this.dispatchSubmission(job);
-        tokens.push(token);
-      } catch (err) {
-        this.logger.error(`Failed to dispatch batch job: ${err}`);
-        tokens.push(`error_dispatch_${Date.now()}`);
+    if (jobs.length === 0) return { tokens: [] };
+
+    try {
+      const submissions = jobs.map((job) => this.buildSubmissionPayload(job));
+      const url = `${this.baseUrl}/submissions/batch?base64_encoded=true`;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      };
+      if (this.authToken) {
+        headers['X-Auth-Token'] = this.authToken;
       }
+
+      const response = await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ submissions }),
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+
+      if (response.ok) {
+        const data = (await response.json()) as Array<{ token?: string }>;
+        if (Array.isArray(data) && data.length === jobs.length && data.every((d) => Boolean(d.token))) {
+          return { tokens: data.map((d) => d.token!) };
+        }
+      }
+    } catch (err) {
+      this.logger.warn(`Batch submission endpoint fallback to parallel single dispatch: ${err}`);
     }
+
+    const tokens = await Promise.all(
+      jobs.map(async (job) => {
+        try {
+          return await this.dispatchSubmission(job);
+        } catch (err) {
+          this.logger.error(`Failed to dispatch batch job: ${err}`);
+          return `error_dispatch_${Date.now()}`;
+        }
+      }),
+    );
 
     return { tokens };
   }
 
   /**
-   * Retrieves results for a batch of previously dispatched jobs in parallel.
+   * Retrieves results for a batch of previously dispatched jobs using Judge0's
+   * native GET /submissions/batch?tokens=...&base64_encoded=true endpoint in a single poll loop.
    */
   async getBatchResults(
     tokens: string[],
+    expectedOutputs?: string[],
   ): Promise<{ isComplete: boolean; results: ExecutionResult[] }> {
-    const results = await Promise.all(
-      tokens.map(async (token) => {
-        if (token.startsWith('error_dispatch_')) {
-          return {
-            stdout: null,
-            stderr: 'Failed to dispatch job to Judge0 execution engine',
-            compileOutput: null,
-            runtimeMs: null,
-            memoryKb: null,
-            statusId: 13,
-            verdict: 'INTERNAL_ERROR' as const,
-          };
+    if (tokens.length === 0) return { isComplete: true, results: [] };
+
+    const validIndices: number[] = [];
+    const validTokens: string[] = [];
+    const finalResults: (ExecutionResult | null)[] = tokens.map((token, idx) => {
+      if (token.startsWith('error_dispatch_')) {
+        return {
+          stdout: null,
+          stderr: 'Failed to dispatch job to Judge0 execution engine',
+          compileOutput: null,
+          runtimeMs: null,
+          memoryKb: null,
+          statusId: 13,
+          verdict: 'INTERNAL_ERROR' as const,
+        };
+      }
+      validIndices.push(idx);
+      validTokens.push(token);
+      return null;
+    });
+
+    if (validTokens.length === 0) {
+      return { isComplete: true, results: finalResults as ExecutionResult[] };
+    }
+
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (this.authToken) {
+      headers['X-Auth-Token'] = this.authToken;
+    }
+
+    const pendingTokenSet = new Set<string>(validTokens);
+    const tokenToIndex = new Map<string, number>();
+    validTokens.forEach((t, i) => tokenToIndex.set(t, validIndices[i]!));
+
+    for (let attempt = 1; attempt <= this.maxPollAttempts && pendingTokenSet.size > 0; attempt++) {
+      try {
+        const activeTokens = Array.from(pendingTokenSet);
+        const batchUrl = `${this.baseUrl}/submissions/batch?tokens=${activeTokens.join(',')}&base64_encoded=true`;
+        const response = await fetch(batchUrl, {
+          method: 'GET',
+          headers,
+          signal: AbortSignal.timeout(this.timeoutMs),
+        });
+
+        if (response.ok) {
+          const payload = (await response.json()) as { submissions?: Judge0Response[] };
+          const list = payload.submissions || [];
+          for (const item of list) {
+            if (!item || !item.token) continue;
+            const statusId = item.status?.id ?? item.status_id ?? 1;
+            if (statusId >= 3) {
+              const origIdx = tokenToIndex.get(item.token);
+              if (origIdx !== undefined) {
+                finalResults[origIdx] = this.normalizeResult(item, expectedOutputs?.[origIdx]);
+                pendingTokenSet.delete(item.token);
+              }
+            }
+          }
         }
+      } catch (err) {
+        this.logger.warn(`Batch poll attempt ${attempt} failed: ${err}`);
+      }
 
-        return this.pollUntilTerminal(token);
-      }),
-    );
+      if (pendingTokenSet.size > 0) {
+        await new Promise((resolve) => setTimeout(resolve, this.pollIntervalMs));
+      }
+    }
 
-    return { isComplete: true, results };
+    // Fill any remaining timed-out tokens
+    for (let i = 0; i < finalResults.length; i++) {
+      if (!finalResults[i]) {
+        finalResults[i] = {
+          stdout: null,
+          stderr: `Execution timed out waiting for result after ${this.maxPollAttempts * this.pollIntervalMs}ms`,
+          compileOutput: null,
+          runtimeMs: null,
+          memoryKb: null,
+          statusId: 5,
+          verdict: 'TIME_LIMIT_EXCEEDED',
+        };
+      }
+    }
+
+    return { isComplete: true, results: finalResults as ExecutionResult[] };
   }
 
   /**
-   * Dispatches a single code execution job to Judge0 with Base64 encoding.
+   * Builds Base64-encoded Judge0 submission payload for a single ExecutionJob.
    */
-  private async dispatchSubmission(job: ExecutionJob): Promise<string> {
+  private buildSubmissionPayload(job: ExecutionJob): Record<string, any> {
     const langConfig = this.languageRegistry.get(job.language);
     const languageId = langConfig?.judge0Id ?? this.resolveLanguageId(job.language);
     const prepared = this.driverRegistry.prepareCode(job.language, job.sourceCode);
@@ -136,7 +234,11 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
       ? Buffer.from(job.stdin, 'utf-8').toString('base64')
       : '';
 
-    const cpuTimeLimit = job.cpuTimeLimitMs ? job.cpuTimeLimitMs / 1000 : (langConfig?.defaultCpuLimitMs ? langConfig.defaultCpuLimitMs / 1000 : 2.0);
+    const cpuTimeLimit = job.cpuTimeLimitMs
+      ? job.cpuTimeLimitMs / 1000
+      : langConfig?.defaultCpuLimitMs
+        ? langConfig.defaultCpuLimitMs / 1000
+        : 2.0;
     const memoryLimit = job.memoryLimitKb ?? (langConfig?.defaultMemoryLimitKb ?? 262144);
 
     const payload: Record<string, any> = {
@@ -150,6 +252,15 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
     if (prepared.compilerOptions) {
       payload['compiler_options'] = prepared.compilerOptions;
     }
+
+    return payload;
+  }
+
+  /**
+   * Dispatches a single code execution job to Judge0 with Base64 encoding.
+   */
+  private async dispatchSubmission(job: ExecutionJob): Promise<string> {
+    const payload = this.buildSubmissionPayload(job);
 
     const url = `${this.baseUrl}/submissions?base64_encoded=true&wait=false`;
     const headers: Record<string, string> = {

@@ -6,6 +6,7 @@ import {
   Delete,
   Param,
   Body,
+  Query,
   HttpCode,
   HttpStatus,
 } from '@nestjs/common';
@@ -79,6 +80,32 @@ export class AdminTestsController {
   @ApiResponse({ status: 200, description: 'Admin test view' })
   getAdminTestById(@Param('id') id: string) {
     return this.testsService.getAdminTestById(id);
+  }
+
+  @Get(':id/student-lookup')
+  @ApiOperation({ summary: 'Admin: Search students by User ID / email / username / name with their attempt state' })
+  @ApiParam({ name: 'id', description: 'Test ID' })
+  lookupStudentsForTest(@Param('id') id: string, @Query('query') query?: string) {
+    return this.testsService.lookupStudentsForTest(id, query ?? '');
+  }
+
+  @Post(':id/reassign-student')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Admin: Reassign the same test to a student by User ID or email (resume or fresh)' })
+  @ApiParam({ name: 'id', description: 'Test ID' })
+  reassignTestByStudent(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      identifier?: string;
+      userId?: string;
+      email?: string;
+      extraMinutes?: number;
+      mode?: 'RESUME' | 'FRESH_RESET';
+      notifyStudent?: boolean;
+    },
+  ) {
+    return this.testsService.reassignTestByStudent(id, body ?? {});
   }
 
   @Get(':id/attempts')

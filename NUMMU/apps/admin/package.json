@@ -14,6 +14,7 @@
   "dependencies": {
     "@numu/database": "workspace:*",
     "@numu/types": "workspace:*",
+    "@numu/ui": "workspace:*",
     "lucide-react": "^1.49.0",
     "next": "^15.1.0",
     "react": "^19.0.0",

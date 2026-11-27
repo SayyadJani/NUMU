@@ -8,7 +8,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
 
   // Transpile monorepo workspace packages
-  transpilePackages: ['@numu/database', '@numu/types'],
+  transpilePackages: ['@numu/database', '@numu/types', '@numu/ui'],
 
   // Enable typed routes
   typedRoutes: true,

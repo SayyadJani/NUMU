@@ -4,6 +4,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { DevelopmentPageSkeleton } from '@/components/practice/practice-skeletons';
 import Link from 'next/link';
 import Image from 'next/image';
+import { useRouter } from 'next/navigation';
 import {
   Monitor,
   GitBranch,
@@ -143,6 +144,7 @@ function CommitHeatmap() {
 // ─── Main Development Dashboard Page ─────────────────────────────────────────
 
 export default function DevelopmentPage() {
+  const router = useRouter();
   // State: Projects and filtering
   const [projects, setProjects] = useState<DevProject[]>(DEV_PROJECTS);
   const [tracks, setTracks] = useState<TechTrack[]>(DEV_TRACKS);
@@ -476,19 +478,19 @@ export default function DevelopmentPage() {
 
                 {/* Action Buttons */}
                 <div className="flex items-center gap-2.5 mt-4">
-                  <a
-                    href="#active-projects"
+                  <Link
+                    href={"/dashboard/development/track-fe?q=fe-1" as any}
                     className="group/btn inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-bold rounded-xl transition-all shadow-lg shadow-emerald-950/40 whitespace-nowrap"
                   >
-                    <span>Resume Capstone</span>
+                    <span>Open Tutorial &amp; Cheat Sheets</span>
                     <ArrowRight className="w-3.5 h-3.5 shrink-0 group-hover/btn:translate-x-0.5 transition-transform" />
-                  </a>
+                  </Link>
                   <a
-                    href="#tech-tracks"
+                    href="#active-projects"
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white/10 hover:bg-white/20 text-white text-xs font-semibold rounded-xl transition-all border border-white/20 backdrop-blur-md whitespace-nowrap"
                   >
                     <Layers className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
-                    <span>Tech Tracks</span>
+                    <span>Capstones</span>
                   </a>
                 </div>
               </div>
@@ -860,9 +862,16 @@ export default function DevelopmentPage() {
 
                     <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[10px] text-slate-400">
                       <span>{track.modulesCompleted}/{track.modulesTotal} Modules</span>
-                      <span className="font-bold text-emerald-700 flex items-center gap-0.5">
-                        {isSelected ? 'Selected ✓' : 'Select →'}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          router.push(`/dashboard/development/${track.id}` as any);
+                        }}
+                        className="font-bold text-emerald-700 hover:underline flex items-center gap-0.5 cursor-pointer"
+                      >
+                        Open Reader →
+                      </button>
                     </div>
                   </div>
                 );
@@ -931,11 +940,11 @@ export default function DevelopmentPage() {
                       </div>
 
                       <button
-                        onClick={() => handleAdvanceModule(mod.id)}
+                        onClick={() => router.push(`/dashboard/development/${mod.id}` as any)}
                         className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-[#0b5c39] border border-emerald-200 rounded-xl text-xs font-bold transition-all shrink-0 flex items-center gap-1 cursor-pointer active:scale-95"
                       >
                         <Play className="w-3 h-3 fill-emerald-700" />
-                        <span>{mod.completedLessons === 0 ? 'Start' : 'Next Lesson'}</span>
+                        <span>{mod.completedLessons === 0 ? 'Start Session' : 'Continue'}</span>
                       </button>
                     </div>
                   ))}
@@ -1135,7 +1144,7 @@ export default function DevelopmentPage() {
               {DEV_TOPICS.map((topic) => (
                 <div
                   key={topic.id}
-                  onClick={() => showToast(`Opening "${topic.title}" guide...`)}
+                  onClick={() => router.push(`/dashboard/development/track-fe` as any)}
                   className={`p-3 rounded-2xl border ${topic.color} hover:shadow-sm hover:scale-102 transition-all cursor-pointer flex flex-col items-center text-center`}
                 >
                   <span className="text-2xl mb-1.5">{topic.icon}</span>

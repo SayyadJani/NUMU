@@ -9,10 +9,44 @@
 export type CoreSubjectSlug = 'dbms' | 'os' | 'cn' | 'oops';
 
 export interface CoreCodeExample {
+  id?: string;
   title: string;
   language: string;
   code: string;
   output?: string;
+}
+
+export interface CoreComparisonTable {
+  id: string;
+  title: string;
+  headers: string[];
+  rows: string[][];
+}
+
+export interface CoreCustomFieldItem {
+  id: string;
+  key: string;
+  label: string;
+  type: 'text' | 'textarea' | 'list' | 'code' | 'key_value' | 'url' | string;
+  value: string;
+  language?: string;
+}
+
+export interface CoreContentSectionItem {
+  id: string;
+  type: 'explanation' | 'code' | 'key_points' | 'comparison_table' | 'callout' | 'custom_field';
+  title: string;
+  content?: string;
+  paragraphs?: string[];
+  items?: string[];
+  language?: string;
+  code?: string;
+  output?: string;
+  headers?: string[];
+  rows?: string[][];
+  calloutVariant?: 'interview_tip' | 'note' | 'warning' | 'complexity';
+  fieldKey?: string;
+  customFieldType?: string;
 }
 
 export interface CoreQuizMcq {
@@ -28,12 +62,19 @@ export interface CoreQuestion {
   title: string;
   difficulty: 'Easy' | 'Medium' | 'Hard';
   completed: boolean;
+  status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED' | undefined;
+  xpReward?: number | undefined;
+  prerequisites?: string[] | undefined;
   readTime: string;
   tags: string[];
   summary: string;
   detailedExplanation?: string[] | undefined;
   keyPoints: string[];
   codeExample: CoreCodeExample;
+  codeExamples?: CoreCodeExample[] | undefined;
+  comparisonTables?: CoreComparisonTable[] | undefined;
+  customFields?: CoreCustomFieldItem[] | undefined;
+  contentSections?: CoreContentSectionItem[] | undefined;
   interviewTip: string;
   passThreshold: number; // Default 4 (out of 5 questions = 80%)
   passPercentage: number; // Default 80
@@ -46,6 +87,11 @@ export interface CoreTopic {
   subjectId?: string;
   slug: string;
   name: string;
+  description?: string | undefined;
+  estimatedDuration?: string | undefined;
+  status?: 'PUBLISHED' | 'DRAFT' | 'ARCHIVED' | undefined;
+  tags?: string[] | undefined;
+  customFields?: CoreCustomFieldItem[] | undefined;
   subject: CoreSubjectSlug;
   subjectLabel: string;
   order?: number;
@@ -1536,7 +1582,22 @@ export function parseExplanationToNote(
             ? parsed.passPercentage
             : Math.round((threshold / Math.max(1, customQuiz.length)) * 100);
 
+        const codeExamples =
+          Array.isArray(parsed.codeExamples) && parsed.codeExamples.length > 0
+            ? (parsed.codeExamples as CoreCodeExample[])
+            : parsed.codeExample && typeof parsed.codeExample === 'object' && parsed.codeExample.code
+              ? [parsed.codeExample as CoreCodeExample]
+              : undefined;
+
         return {
+          status:
+            parsed.status === 'DRAFT' || parsed.status === 'ARCHIVED'
+              ? parsed.status
+              : 'PUBLISHED',
+          xpReward: typeof parsed.xpReward === 'number' ? parsed.xpReward : 20,
+          prerequisites: Array.isArray(parsed.prerequisites)
+            ? (parsed.prerequisites as string[])
+            : undefined,
           readTime:
             typeof parsed.readTime === 'string' && parsed.readTime
               ? parsed.readTime
@@ -1558,9 +1619,20 @@ export function parseExplanationToNote(
               ? (parsed.keyPoints as string[])
               : defaultPreset.keyPoints,
           codeExample:
-            parsed.codeExample && typeof parsed.codeExample === 'object' && parsed.codeExample.code
+            codeExamples?.[0] ||
+            (parsed.codeExample && typeof parsed.codeExample === 'object' && parsed.codeExample.code
               ? parsed.codeExample
-              : defaultPreset.codeExample,
+              : defaultPreset.codeExample),
+          ...(codeExamples ? { codeExamples } : {}),
+          ...(Array.isArray(parsed.comparisonTables) && parsed.comparisonTables.length > 0
+            ? { comparisonTables: parsed.comparisonTables as CoreComparisonTable[] }
+            : {}),
+          ...(Array.isArray(parsed.customFields) && parsed.customFields.length > 0
+            ? { customFields: parsed.customFields as CoreCustomFieldItem[] }
+            : {}),
+          ...(Array.isArray(parsed.contentSections) && parsed.contentSections.length > 0
+            ? { contentSections: parsed.contentSections as CoreContentSectionItem[] }
+            : {}),
           interviewTip:
             typeof parsed.interviewTip === 'string' && parsed.interviewTip
               ? parsed.interviewTip
@@ -1595,19 +1667,14 @@ export function mapBackendSubjectsToCoreTopics(subjects: any[]): CoreTopic[] {
   const mapped: CoreTopic[] = [];
 
   subjects.forEach((subj: any) => {
+    if (subj.status && subj.status !== 'PUBLISHED') return;
     const normSubj = ((subj.slug || subj.type || 'dbms') as string).toLowerCase() as CoreSubjectSlug;
     const subjLabel = subj.title || subj.name || SUBJECT_LABELS[normSubj] || 'Core CS';
 
     (subj.topics || []).forEach((t: any, tIdx: number) => {
-      mapped.push({
-        id: t.id,
-        subjectId: subj.id,
-        slug: t.slug || `${normSubj}-${tIdx + 1}`,
-        name: t.title || t.name,
-        subject: normSubj,
-        subjectLabel: subjLabel,
-        order: t.order ?? tIdx + 1,
-        questions: (t.questions || []).map((q: any) => {
+      if (t.status && t.status !== 'PUBLISHED') return;
+      const mappedQuestions = (t.questions || [])
+        .map((q: any) => {
           const parsedNote = parseExplanationToNote(q.explanation, q.id, q.title);
           return {
             id: q.id,
@@ -1621,8 +1688,24 @@ export function mapBackendSubjectsToCoreTopics(subjects: any[]): CoreTopic[] {
             completed: Boolean(q.completed),
             explanation: q.explanation,
             ...parsedNote,
-          };
-        }),
+          } as CoreQuestion;
+        })
+        .filter((q: CoreQuestion) => !q.status || q.status === 'PUBLISHED');
+
+      mapped.push({
+        id: t.id,
+        subjectId: subj.id,
+        slug: t.slug || `${normSubj}-${tIdx + 1}`,
+        name: t.title || t.name,
+        description: t.description || undefined,
+        estimatedDuration: t.estimatedDuration || undefined,
+        status: t.status || 'PUBLISHED',
+        tags: Array.isArray(t.tags) ? t.tags : undefined,
+        customFields: Array.isArray(t.customFields) ? t.customFields : undefined,
+        subject: normSubj,
+        subjectLabel: subjLabel,
+        order: t.order ?? tIdx + 1,
+        questions: mappedQuestions,
       });
     });
   });

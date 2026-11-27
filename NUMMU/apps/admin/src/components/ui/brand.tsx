@@ -10,6 +10,14 @@ import {
   BarChart3,
   ShieldCheck,
 } from 'lucide-react';
+import {
+  CharacterAvatar,
+  PaperPlanes,
+  type CharacterAvatarProps,
+  type CharacterStickerType,
+} from '@numu/ui';
+
+export { CharacterAvatar, PaperPlanes, type CharacterAvatarProps, type CharacterStickerType };
 
 /**
  * Shared NUMU Brand Logo (Matches apps/web/src/components/ui/logo.tsx)
@@ -45,111 +53,6 @@ export function NumuLogo({
           {badge}
         </span>
       )}
-    </div>
-  );
-}
-
-/**
- * Shared Character Avatar (Matches apps/web/src/components/ui/character-avatar.tsx)
- */
-export function CharacterAvatar({
-  seed = 'Admin',
-  size = 32,
-  className = '',
-}: {
-  seed?: string | undefined;
-  size?: number | undefined;
-  className?: string | undefined;
-}) {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = seed.charCodeAt(i) + ((hash << 5) - hash);
-  }
-  const index = Math.abs(hash) % 4;
-  const palettes = [
-    { bg: '#dcfce7', hoodie: '#059669', skin: '#fcd34d', hair: '#1e293b' },
-    { bg: '#e0f2fe', hoodie: '#0284c7', skin: '#fdba74', hair: '#0f172a' },
-    { bg: '#ede9fe', hoodie: '#7c3aed', skin: '#fde68a', hair: '#312e81' },
-    { bg: '#fef3c7', hoodie: '#d97706', skin: '#fed7aa', hair: '#451a03' },
-  ];
-  const p = palettes[index] || palettes[0]!;
-
-  return (
-    <div
-      style={{ width: size, height: size }}
-      className={`rounded-full overflow-hidden shrink-0 inline-flex items-center justify-center ring-2 ring-emerald-500/20 shadow-xs ${className}`}
-    >
-      <svg viewBox="0 0 64 64" className="w-full h-full">
-        <rect width="64" height="64" rx="32" fill={p.bg} />
-        <path d="M12 64 C12 45 52 45 52 64 Z" fill={p.hoodie} />
-        <rect x="27" y="38" width="10" height="8" rx="4" fill={p.skin} />
-        <circle cx="32" cy="27" r="13" fill={p.skin} />
-        <path d="M18 25 C18 13 46 13 46 25 C44 19 20 19 18 25 Z" fill={p.hair} />
-        <circle cx="27" cy="27" r="1.8" fill="#0f172a" />
-        <circle cx="37" cy="27" r="1.8" fill="#0f172a" />
-        <path
-          d="M28 33 Q32 36 36 33"
-          fill="none"
-          stroke="#0f172a"
-          strokeWidth="1.8"
-          strokeLinecap="round"
-        />
-      </svg>
-    </div>
-  );
-}
-
-/**
- * Shared Paper Planes Animation (Matches apps/web/src/components/auth/paper-planes.tsx)
- */
-function PaperPlaneSvg({ className }: { className?: string | undefined }) {
-  return (
-    <svg
-      viewBox="0 0 64 64"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={className}
-    >
-      <path
-        d="M58 6L26 36L28 52L36 41L58 6Z"
-        fill="#10b981"
-        fillOpacity="0.22"
-      />
-      <path
-        d="M58 6L6 28L26 36L58 6Z"
-        fill="#34d399"
-        fillOpacity="0.32"
-        stroke="#059669"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M58 6L46 54L26 36L58 6Z"
-        fill="#10b981"
-        fillOpacity="0.26"
-        stroke="#059669"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
-export function PaperPlanes() {
-  return (
-    <div className="pointer-events-none fixed inset-0 overflow-hidden z-0 select-none">
-      <div className="absolute left-0 top-0 animate-fly-1">
-        <PaperPlaneSvg className="w-12 h-12 drop-shadow-sm" />
-      </div>
-      <div className="absolute left-0 top-0 animate-fly-2">
-        <PaperPlaneSvg className="w-9 h-9 opacity-80" />
-      </div>
-      <div className="absolute left-0 top-0 animate-fly-3">
-        <PaperPlaneSvg className="w-11 h-11 opacity-85" />
-      </div>
-      <div className="absolute left-0 top-0 animate-fly-4">
-        <PaperPlaneSvg className="w-8 h-8 opacity-65" />
-      </div>
     </div>
   );
 }

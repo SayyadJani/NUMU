@@ -64,6 +64,8 @@ interface QuestionFormState {
   difficulty: Difficulty;
   status: ContentStatus;
   executionMode: ExecutionMode;
+  isTestOnly: boolean;
+  testTag: string;
   description: string;
   editorial: string;
   constraintsText: string;
@@ -75,12 +77,14 @@ interface QuestionFormState {
   testCases: ProblemTestCaseInput[];
 }
 
-const emptyQuestionForm = (defaultTopicSlug = ''): QuestionFormState => ({
+const emptyQuestionForm = (defaultTopicSlug = '', isTestOnly = false): QuestionFormState => ({
   title: '',
   slug: '',
   difficulty: 'MEDIUM',
   status: 'PUBLISHED',
   executionMode: 'FUNCTION',
+  isTestOnly,
+  testTag: '',
   description: '',
   editorial: '',
   constraintsText: '1 <= n <= 10^5',
@@ -108,6 +112,7 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
   const [difficultyFilter, setDifficultyFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
   const [topicFilter, setTopicFilter] = useState('');
+  const [scopeFilter, setScopeFilter] = useState<'all' | 'practice' | 'test'>('all');
 
   // Modal state
   const [editorOpen, setEditorOpen] = useState(false);
@@ -267,6 +272,8 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
       difficulty: (item.difficulty || 'MEDIUM') as Difficulty,
       status: (item.status || 'PUBLISHED') as ContentStatus,
       executionMode: (item.executionMode || 'FUNCTION') as ExecutionMode,
+      isTestOnly: Boolean(item.isTestOnly),
+      testTag: item.testTag || '',
       description: item.description || '',
       editorial: item.editorial || '',
       constraintsText: Array.isArray(item.constraints)
@@ -327,6 +334,8 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
       difficulty: form.difficulty,
       status: form.status,
       executionMode: form.executionMode,
+      isTestOnly: form.isTestOnly,
+      ...(form.testTag.trim() ? { testTag: form.testTag.trim() } : { testTag: undefined }),
       description: form.description,
       editorial: form.editorial.trim() || undefined,
       constraints: form.constraintsText
@@ -551,6 +560,7 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
         difficulty: difficultyFilter || undefined,
         status: statusFilter || undefined,
         topic: topicFilter || undefined,
+        scope: scopeFilter,
       });
       setProblems(res.items || []);
       setTotal(res.total || 0);
@@ -560,7 +570,7 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
     } finally {
       setLoading(false);
     }
-  }, [page, search, difficultyFilter, statusFilter, topicFilter, onNotify]);
+  }, [page, search, difficultyFilter, statusFilter, topicFilter, scopeFilter, onNotify]);
 
   useEffect(() => {
     void loadTopics();
@@ -570,9 +580,12 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
     void loadProblems();
   }, [loadProblems]);
 
-  const openCreateModal = () => {
+  const openCreateModal = (testOnly = false) => {
     const firstTopic = topics[0]?.slug || '';
-    setForm(emptyQuestionForm(firstTopic));
+    setForm(emptyQuestionForm(firstTopic, testOnly));
+    setEditingBulkIndex(null);
+    setVerifyResult(null);
+    setSolutionCode('');
     setActiveTab('core');
     setEditorOpen(true);
   };
@@ -589,6 +602,8 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
         difficulty: full.difficulty,
         status: full.status,
         executionMode: full.executionMode || 'FUNCTION',
+        isTestOnly: Boolean(full.isTestOnly),
+        testTag: full.testTag || '',
         description: full.description || '',
         editorial: full.editorial || '',
         constraintsText: (full.constraints || []).join('\n'),
@@ -664,6 +679,8 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
       difficulty: form.difficulty,
       status: form.status,
       executionMode: form.executionMode,
+      isTestOnly: form.isTestOnly,
+      testTag: form.testTag.trim() || undefined,
       description: form.description.trim(),
       editorial: form.editorial.trim() || undefined,
       constraints: form.constraintsText
@@ -762,6 +779,11 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
       header: 'Topics',
       render: (row) => (
         <div className="flex flex-wrap gap-1">
+          {row.isTestOnly && (
+            <span className="px-2 py-0.5 rounded-md bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-extrabold">
+              TEST-ONLY{row.testTag ? ` • ${row.testTag}` : ''}
+            </span>
+          )}
           {row.topics?.slice(0, 3).map((t) => (
             <span
               key={t.slug}
@@ -865,7 +887,14 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
             >
               Bulk Upload (JSON / CSV)
             </Button>
-            <Button icon={Plus} onClick={openCreateModal}>
+            <Button
+              variant="secondary"
+              icon={FlaskConical}
+              onClick={() => openCreateModal(true)}
+            >
+              Upload Test Question
+            </Button>
+            <Button icon={Plus} onClick={() => openCreateModal(false)}>
               Upload New Question
             </Button>
           </>
@@ -904,32 +933,60 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
         />
       </div>
 
-      {/* Quick Difficulty Filter Pills */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        {[
-          { id: '', label: 'All Problems' },
-          { id: 'EASY', label: 'Easy' },
-          { id: 'MEDIUM', label: 'Medium' },
-          { id: 'HARD', label: 'Hard' },
-        ].map((pill) => {
-          const active = difficultyFilter === pill.id;
-          return (
-            <button
-              key={pill.id || 'all'}
-              type="button"
-              onClick={() => {
-                setDifficultyFilter(pill.id);
-                setPage(1);
-              }}
-              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${active
-                ? 'bg-[#0b5c39] text-white border-[#0b5c39] shadow-2xs'
-                : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
-                }`}
-            >
-              {pill.label}
-            </button>
-          );
-        })}
+      {/* Bank Scope & Difficulty Filter Pills */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: 'all', label: 'All Bank & Test Questions' },
+            { id: 'practice', label: 'Practice Bank' },
+            { id: 'test', label: 'Test-Only Uploads' },
+          ].map((pill) => {
+            const active = scopeFilter === pill.id;
+            return (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => {
+                  setScopeFilter(pill.id as 'all' | 'practice' | 'test');
+                  setPage(1);
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${active
+                    ? 'bg-purple-700 text-white border-purple-700 shadow-2xs'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                  }`}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { id: '', label: 'All Difficulties' },
+            { id: 'EASY', label: 'Easy' },
+            { id: 'MEDIUM', label: 'Medium' },
+            { id: 'HARD', label: 'Hard' },
+          ].map((pill) => {
+            const active = difficultyFilter === pill.id;
+            return (
+              <button
+                key={pill.id || 'all'}
+                type="button"
+                onClick={() => {
+                  setDifficultyFilter(pill.id);
+                  setPage(1);
+                }}
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${active
+                  ? 'bg-[#0b5c39] text-white border-[#0b5c39] shadow-2xs'
+                  : 'bg-white text-slate-600 border-slate-200/90 hover:bg-slate-50'
+                  }`}
+              >
+                {pill.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <FilterBar
@@ -1083,6 +1140,48 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
               {/* Tab 1: Core & Statement */}
               {activeTab === 'core' && (
                 <div className="space-y-4">
+                  {/* Bank Scope & Test Tag Selector */}
+                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 grid grid-cols-1 lg:grid-cols-2 gap-4 items-center">
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-extrabold text-slate-800">
+                        Upload Destination / Bank Scope
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, isTestOnly: false })}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${!form.isTestOnly
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                        >
+                          Practice Bank (Public + Tests)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setForm({ ...form, isTestOnly: true })}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer ${form.isTestOnly
+                              ? 'bg-purple-700 text-white border-purple-700'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                            }`}
+                        >
+                          Test-Only Upload (Hidden from Practice)
+                        </button>
+                      </div>
+                    </div>
+
+                    <FormField
+                      label="Test Name / Week / Slug Tag"
+                      hint="Searchable when assigning questions to a test (e.g. Week 12, Graph Midterm, weekly-dsa-12)"
+                    >
+                      <Input
+                        value={form.testTag}
+                        onChange={(e) => setForm({ ...form, testTag: e.target.value })}
+                        placeholder="e.g. Week 12 • Graph Assessment"
+                      />
+                    </FormField>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <FormField label="Question Title" required className="sm:col-span-2">
                       <Input
@@ -1832,43 +1931,43 @@ export function QuestionsPanel({ onNotify }: { onNotify: (msg: string, type?: 's
                           </div>
                         ),
                       },
-              {
-                key: 'actions',
-              header: 'Manual Edit & Test',
-              className: 'text-right',
-                    render: (r) => {
-                      const judgeRes = bulkVerifyResults[r.index];
-              const hasFailed = (judgeRes && !judgeRes.passedAll) || !r.valid;
-              const hasSolution = Boolean(bulkParsedItems[r.index]?.solution?.code);
-              return (
-              <div className="inline-flex items-center gap-1.5">
-                {hasSolution && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    icon={Play}
-                    loading={verifyingBulkRow === r.index}
-                    onClick={() => handleVerifySingleBulkRow(r.index)}
-                  >
-                    Test
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={hasFailed ? 'primary' : 'secondary'}
-                  icon={Edit3}
-                  onClick={() => openBulkItemEditor(r.index)}
-                >
-                  {hasFailed ? 'Fix & Re-Test' : 'Manual Edit'}
-                </Button>
-              </div>
-              );
-                    },
-                  },
-                ]}
-              />
+                      {
+                        key: 'actions',
+                        header: 'Manual Edit & Test',
+                        className: 'text-right',
+                        render: (r) => {
+                          const judgeRes = bulkVerifyResults[r.index];
+                          const hasFailed = (judgeRes && !judgeRes.passedAll) || !r.valid;
+                          const hasSolution = Boolean(bulkParsedItems[r.index]?.solution?.code);
+                          return (
+                            <div className="inline-flex items-center gap-1.5">
+                              {hasSolution && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  icon={Play}
+                                  loading={verifyingBulkRow === r.index}
+                                  onClick={() => handleVerifySingleBulkRow(r.index)}
+                                >
+                                  Test
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant={hasFailed ? 'primary' : 'secondary'}
+                                icon={Edit3}
+                                onClick={() => openBulkItemEditor(r.index)}
+                              >
+                                {hasFailed ? 'Fix & Re-Test' : 'Manual Edit'}
+                              </Button>
+                            </div>
+                          );
+                        },
+                      },
+                    ]}
+                  />
                 </div>
               )}
             </div>

@@ -126,9 +126,8 @@ export class SubmissionsService {
       memoryLimitKb: memoryLimit,
     }));
 
-    const results = await Promise.all(
-      jobs.map((job) => this.executionProvider.runSingle(job)),
-    );
+    const { tokens } = await this.executionProvider.submitBatch(jobs);
+    const { results } = await this.executionProvider.getBatchResults(tokens);
 
     let testsPassed = 0;
     let maxRuntime = 0;
@@ -231,18 +230,8 @@ export class SubmissionsService {
       memoryLimitKb: memoryLimit,
     }));
 
-    const results: ExecutionResult[] = [];
-    const chunkSize = 2;
-    for (let i = 0; i < jobs.length; i += chunkSize) {
-      const chunk = jobs.slice(i, i + chunkSize);
-      const chunkResults = await Promise.all(
-        chunk.map((job) => this.executionProvider.runSingle(job)),
-      );
-      results.push(...chunkResults);
-      if (chunkResults.some((r) => r.verdict === 'COMPILATION_ERROR')) {
-        break;
-      }
-    }
+    const { tokens } = await this.executionProvider.submitBatch(jobs);
+    const { results } = await this.executionProvider.getBatchResults(tokens);
 
     let testsPassed = 0;
     let maxRuntime = 0;
@@ -395,18 +384,8 @@ export class SubmissionsService {
       memoryLimitKb: memoryLimit,
     }));
 
-    const results: ExecutionResult[] = [];
-    const chunkSize = 2;
-    for (let i = 0; i < jobs.length; i += chunkSize) {
-      const chunk = jobs.slice(i, i + chunkSize);
-      const chunkResults = await Promise.all(
-        chunk.map((job) => this.executionProvider.runSingle(job)),
-      );
-      results.push(...chunkResults);
-      if (chunkResults.some((r) => r.verdict === 'COMPILATION_ERROR')) {
-        break;
-      }
-    }
+    const { tokens } = await this.executionProvider.submitBatch(jobs);
+    const { results } = await this.executionProvider.getBatchResults(tokens);
 
     // 4. Aggregate outcomes and calculate final verdict
     const outcome = this.calculateTerminalVerdict(results, evaluationCases, problem.slug);
@@ -432,17 +411,19 @@ export class SubmissionsService {
 
     // 6. Update acceptance rate and trigger gamification reward if accepted
     if (outcome.verdict === SubmissionVerdict.ACCEPTED) {
+      // 6. Update acceptance rate and trigger gamification reward asynchronously in background
+      // so the HTTP response returns immediately without hitting Next.js rewrite proxy timeouts
       void this.updateProblemAcceptanceRate(problem.id);
-      try {
-        await this.gamificationService.awardSolveReward({
+      void this.gamificationService
+        .awardSolveReward({
           userId,
           problemId: problem.id,
           difficulty: problem.difficulty,
           submissionId: updated.id,
+        })
+        .catch((err) => {
+          this.logger.error(`Error awarding gamification solve XP: ${(err as Error).message}`);
         });
-      } catch (err) {
-        this.logger.error(`Error awarding gamification solve XP: ${(err as Error).message}`);
-      }
     }
 
     return this.mapToDetail(updated);
