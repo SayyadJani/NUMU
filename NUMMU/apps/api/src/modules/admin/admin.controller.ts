@@ -11,8 +11,64 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsOptional,
+  IsString,
+  MaxLength,
+  ValidateNested,
+} from 'class-validator';
+import { Type } from 'class-transformer';
+import { Throttle } from '@nestjs/throttler';
 import { OrganizationRole } from '@prisma/client';
 import { AdminOnly } from '../../common/decorators/admin-only.decorator';
+
+export class VerifySolutionTestCaseItemDto {
+  @IsString()
+  @MaxLength(20000)
+  input!: string;
+
+  @IsString()
+  @MaxLength(20000)
+  expectedOutput!: string;
+}
+
+export class VerifyProblemSolutionDto {
+  @IsString()
+  @MaxLength(32)
+  language!: string;
+
+  @IsString()
+  @MaxLength(65535)
+  code!: string;
+
+  @IsArray()
+  @ArrayMaxSize(30)
+  @ValidateNested({ each: true })
+  @Type(() => VerifySolutionTestCaseItemDto)
+  testCases!: VerifySolutionTestCaseItemDto[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  problemSlug?: string;
+}
+
+export class BulkProblemsPayloadDto {
+  @IsArray()
+  @ArrayMaxSize(500)
+  records!: BulkProblemRecordInput[];
+
+  @IsOptional()
+  @IsBoolean()
+  autoCreateMissingTopics?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  skipDuplicates?: boolean;
+}
 import {
   CurrentUser,
   type AuthenticatedUser,
@@ -54,19 +110,12 @@ export class AdminController {
 
   // ── Solution & Test Case Verification Before Question Bank Save ──
   @Post('problems/verify-solution')
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary: 'Admin: Verify reference solution against test cases via Judge0 before saving to Question Bank',
   })
-  verifyProblemSolution(
-    @Body()
-    body: {
-      language: string;
-      code: string;
-      testCases: Array<{ input: string; expectedOutput: string }>;
-      problemSlug?: string;
-    },
-  ) {
+  verifyProblemSolution(@Body() body: VerifyProblemSolutionDto) {
     return this.adminService.verifyProblemSolution(body);
   }
 
@@ -76,7 +125,7 @@ export class AdminController {
   @ApiOperation({
     summary: 'Admin: Validate bulk problem JSON/CSV records before importing',
   })
-  validateBulkProblems(@Body() body: { records: BulkProblemRecordInput[] }) {
+  validateBulkProblems(@Body() body: BulkProblemsPayloadDto) {
     return this.adminService.validateBulkProblems(body?.records || []);
   }
 
@@ -87,12 +136,7 @@ export class AdminController {
   })
   importBulkProblems(
     @CurrentUser() user: AuthenticatedUser,
-    @Body()
-    body: {
-      records: BulkProblemRecordInput[];
-      autoCreateMissingTopics?: boolean;
-      skipDuplicates?: boolean;
-    },
+    @Body() body: BulkProblemsPayloadDto,
   ) {
     return this.adminService.importBulkProblems(user.id, body?.records || [], {
       autoCreateMissingTopics: body?.autoCreateMissingTopics,

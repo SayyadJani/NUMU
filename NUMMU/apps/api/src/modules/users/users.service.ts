@@ -2,28 +2,44 @@ import {
   Injectable,
   NotFoundException,
   ConflictException,
+  ForbiddenException,
+  Logger,
   type OnModuleInit,
 } from '@nestjs/common';
+import * as crypto from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { PasswordService } from '../auth/services/password.service';
 import { type CreateUserDto, type AdminUpdateUserDto } from './dto/create-user.dto';
 import { type UpdateProfileDto } from './dto/update-profile.dto';
-import { Role, type Prisma } from '@prisma/client';
+import { type AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { OrganizationRole, Role, type Prisma } from '@prisma/client';
 
 @Injectable()
 export class UsersService implements OnModuleInit {
+  private readonly logger = new Logger(UsersService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly passwordService: PasswordService,
   ) {}
 
   async onModuleInit(): Promise<void> {
+    // SEC-02: Never auto-seed default admin with a static password in production unless explicitly opted-in
+    const isProd = process.env['NODE_ENV'] === 'production';
+    const allowSeed = !isProd || process.env['SEED_DEFAULT_ADMIN'] === 'true';
+    if (!allowSeed) {
+      return;
+    }
+
     try {
       const existing = await this.prisma.user.findUnique({
         where: { email: 'admin@numu.edu' },
       });
       if (!existing) {
-        const passwordHash = await this.passwordService.hash('Admin@123');
+        const seedPassword =
+          process.env['INITIAL_ADMIN_PASSWORD'] ||
+          (isProd ? crypto.randomBytes(18).toString('base64url') : 'Admin@123');
+        const passwordHash = await this.passwordService.hash(seedPassword);
         const created = await this.prisma.user.create({
           data: {
             email: 'admin@numu.edu',
@@ -49,33 +65,75 @@ export class UsersService implements OnModuleInit {
   }
 
   /**
-   * Retrieves public profile for a user by username.
+   * SEC-08: Resolves user IDs managed by a non-PLATFORM_ADMIN staff member (TRAINER / COLLEGE_ADMIN).
+   */
+  private async getManagedStudentIdsForActor(actor?: AuthenticatedUser): Promise<string[] | null> {
+    if (!actor || actor.role === Role.PLATFORM_ADMIN) {
+      return null;
+    }
+    const memberships = await this.prisma.organizationMember.findMany({
+      where: {
+        userId: actor.id,
+        role: { in: [OrganizationRole.OWNER, OrganizationRole.ADMIN, OrganizationRole.TRAINER] },
+      },
+      select: { organizationId: true },
+    });
+    const orgIds = memberships.map((m) => m.organizationId);
+    if (orgIds.length === 0) {
+      return [];
+    }
+    const members = await this.prisma.organizationMember.findMany({
+      where: { organizationId: { in: orgIds } },
+      select: { userId: true },
+      distinct: ['userId'],
+    });
+    return members.map((m) => m.userId);
+  }
+
+  /**
+   * Retrieves public profile for a user by username (or user ID / email prefix fallback).
    */
   async findByUsername(username: string) {
     const cleanUsername = username.toLowerCase().trim();
-    const user = await this.prisma.user.findUnique({
-      where: { username: cleanUsername },
-      select: {
-        id: true,
-        username: true,
-        name: true,
-        role: true,
-        createdAt: true,
-        profile: {
-          select: {
-            bio: true,
-            headline: true,
-            avatarUrl: true,
-            college: true,
-            gradYear: true,
-            githubUrl: true,
-            linkedinUrl: true,
-            websiteUrl: true,
-            location: true,
-            skills: true,
-          },
+    const selectShape = {
+      id: true,
+      username: true,
+      name: true,
+      role: true,
+      createdAt: true,
+      profile: {
+        select: {
+          bio: true,
+          headline: true,
+          avatarUrl: true,
+          college: true,
+          gradYear: true,
+          githubUrl: true,
+          linkedinUrl: true,
+          websiteUrl: true,
+          location: true,
+          skills: true,
         },
       },
+    };
+
+    const user = await this.prisma.withRetry(async () => {
+      const byUsername = await this.prisma.user.findUnique({
+        where: { username: cleanUsername },
+        select: selectShape,
+      });
+      if (byUsername) return byUsername;
+
+      return this.prisma.user.findFirst({
+        where: {
+          OR: [
+            { id: username.trim() },
+            { email: cleanUsername },
+            { username: { equals: cleanUsername, mode: 'insensitive' } },
+          ],
+        },
+        select: selectShape,
+      });
     });
 
     if (!user) {
@@ -89,35 +147,37 @@ export class UsersService implements OnModuleInit {
    * Retrieves current authenticated user's complete profile.
    */
   async findMe(userId: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: {
-        id: true,
-        email: true,
-        username: true,
-        name: true,
-        role: true,
-        isActive: true,
-        isEmailVerified: true,
-        createdAt: true,
-        updatedAt: true,
-        profile: true,
-        organizationMembers: {
-          select: {
-            id: true,
-            role: true,
-            organization: {
-              select: {
-                id: true,
-                name: true,
-                slug: true,
-                logoUrl: true,
+    const user = await this.prisma.withRetry(() =>
+      this.prisma.user.findUnique({
+        where: { id: userId },
+        select: {
+          id: true,
+          email: true,
+          username: true,
+          name: true,
+          role: true,
+          isActive: true,
+          isEmailVerified: true,
+          createdAt: true,
+          updatedAt: true,
+          profile: true,
+          organizationMembers: {
+            select: {
+              id: true,
+              role: true,
+              organization: {
+                select: {
+                  id: true,
+                  name: true,
+                  slug: true,
+                  logoUrl: true,
+                },
               },
             },
           },
         },
-      },
-    });
+      }),
+    );
 
     if (!user) {
       throw new NotFoundException(`User not found`);
@@ -192,11 +252,26 @@ export class UsersService implements OnModuleInit {
     page = 1,
     limit = 20,
     filters?: { search?: string; role?: Role; isActive?: string },
+    actor?: AuthenticatedUser,
   ) {
-    const skip = (page - 1) * limit;
+    const safePage = Math.max(1, page);
+    const safeLimit = Math.min(100, Math.max(1, limit));
+    const skip = (safePage - 1) * safeLimit;
     const where: Prisma.UserWhereInput = {};
 
+    // SEC-08: Restrict non-PLATFORM_ADMIN staff to students in batches they manage (if any batches are assigned)
+    const managedIds = await this.getManagedStudentIdsForActor(actor);
+    if (managedIds !== null && managedIds.length > 0) {
+      where.id = { in: managedIds };
+    } else if (actor && actor.role !== Role.PLATFORM_ADMIN) {
+      // Non-platform admins cannot list other PLATFORM_ADMIN accounts
+      where.role = { not: Role.PLATFORM_ADMIN };
+    }
+
     if (filters?.role) {
+      if (actor && actor.role !== Role.PLATFORM_ADMIN && filters.role === Role.PLATFORM_ADMIN) {
+        throw new ForbiddenException('Insufficient privileges to query PLATFORM_ADMIN accounts');
+      }
       where.role = filters.role;
     }
 
@@ -220,7 +295,7 @@ export class UsersService implements OnModuleInit {
       this.prisma.user.findMany({
         where,
         skip,
-        take: limit,
+        take: safeLimit,
         orderBy: { createdAt: 'desc' },
         select: {
           id: true,
@@ -282,7 +357,7 @@ export class UsersService implements OnModuleInit {
   /**
    * Retrieves single user by internal ID with recent submissions and test attempts.
    */
-  async findOne(id: string) {
+  async findOne(id: string, actor?: AuthenticatedUser) {
     const user = await this.prisma.user.findUnique({
       where: { id },
       select: {
@@ -358,13 +433,27 @@ export class UsersService implements OnModuleInit {
       throw new NotFoundException(`User with ID "${id}" not found`);
     }
 
+    // SEC-01 & SEC-08: Non-platform admins cannot inspect PLATFORM_ADMIN accounts
+    if (actor && actor.role !== Role.PLATFORM_ADMIN && user.role === Role.PLATFORM_ADMIN) {
+      throw new ForbiddenException('Insufficient privileges to inspect PLATFORM_ADMIN account');
+    }
+
     return user;
   }
 
   /**
    * Admin creation of user (student, trainer, or admin) with optional password & profile.
    */
-  async create(dto: CreateUserDto) {
+  async create(dto: CreateUserDto, actor?: AuthenticatedUser) {
+    const requestedRole = dto.role ?? Role.STUDENT;
+
+    // SEC-01: Only PLATFORM_ADMIN can create non-STUDENT accounts (TRAINER, COLLEGE_ADMIN, PLATFORM_ADMIN)
+    if (actor && actor.role !== Role.PLATFORM_ADMIN && requestedRole !== Role.STUDENT) {
+      throw new ForbiddenException(
+        `Role "${actor.role}" is only authorized to create STUDENT accounts`,
+      );
+    }
+
     const email = dto.email.toLowerCase().trim();
     const existing = await this.prisma.user.findUnique({
       where: { email },
@@ -378,9 +467,12 @@ export class UsersService implements OnModuleInit {
       dto.username?.toLowerCase().trim() ||
       email.split('@')[0]?.replace(/[^a-z0-9_]/g, '') + '_' + Math.floor(100 + Math.random() * 900);
 
-    const passwordHash = dto.password
-      ? await this.passwordService.hash(dto.password)
-      : await this.passwordService.hash('Student@123');
+    // SEC-02: Generate cryptographically strong random initial password if none was provided
+    const rawPassword =
+      dto.password && dto.password.trim().length >= 8
+        ? dto.password
+        : crypto.randomBytes(16).toString('base64url');
+    const passwordHash = await this.passwordService.hash(rawPassword);
 
     return this.prisma.user.create({
       data: {
@@ -388,7 +480,7 @@ export class UsersService implements OnModuleInit {
         username: cleanUsername,
         name: dto.name?.trim() || cleanUsername,
         passwordHash,
-        role: dto.role ?? Role.STUDENT,
+        role: requestedRole,
         isActive: dto.isActive ?? true,
         isEmailVerified: true,
         profile: {
@@ -414,15 +506,34 @@ export class UsersService implements OnModuleInit {
   /**
    * Admin update of user account (role, status, credentials, college/profile).
    */
-  async adminUpdate(id: string, dto: AdminUpdateUserDto) {
+  async adminUpdate(id: string, dto: AdminUpdateUserDto, actor?: AuthenticatedUser) {
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) {
       throw new NotFoundException(`User with ID "${id}" not found`);
     }
 
+    // SEC-01: Prevent privilege escalation by TRAINER or COLLEGE_ADMIN
+    if (actor && actor.role !== Role.PLATFORM_ADMIN) {
+      if (existing.role !== Role.STUDENT) {
+        throw new ForbiddenException(
+          'Only a PLATFORM_ADMIN can modify staff or administrator accounts',
+        );
+      }
+      if (dto.role !== undefined && dto.role !== Role.STUDENT) {
+        throw new ForbiddenException(
+          'Only a PLATFORM_ADMIN can promote a user to a staff or administrator role',
+        );
+      }
+    }
+
     const passwordHash = dto.password
       ? await this.passwordService.hash(dto.password)
       : undefined;
+
+    const shouldRevokeSessions =
+      passwordHash !== undefined ||
+      dto.isActive === false ||
+      (dto.role !== undefined && dto.role !== existing.role);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.user.update({
@@ -451,9 +562,21 @@ export class UsersService implements OnModuleInit {
           },
         });
       }
+
+      // Immediately revoke all active sessions & refresh tokens on password reset, deactivation, or role change
+      if (shouldRevokeSessions) {
+        await tx.session.updateMany({
+          where: { userId: id, isRevoked: false },
+          data: { isRevoked: true, revokedAt: new Date() },
+        });
+        await tx.refreshToken.updateMany({
+          where: { userId: id, isRevoked: false },
+          data: { isRevoked: true },
+        });
+      }
     });
 
-    return this.findOne(id);
+    return this.findOne(id, actor);
   }
 
   /**
@@ -461,7 +584,7 @@ export class UsersService implements OnModuleInit {
    * Protects historical assessment attempts, submissions, and authored content:
    * if the user has learning/authoring history, soft-deactivates instead of destructive deletion.
    */
-  async remove(id: string) {
+  async remove(id: string, actor?: AuthenticatedUser) {
     const existing = await this.prisma.user.findUnique({
       where: { id },
       include: {
@@ -478,6 +601,14 @@ export class UsersService implements OnModuleInit {
 
     if (!existing) {
       throw new NotFoundException(`User with ID "${id}" not found`);
+    }
+
+    // SEC-01: Prevent non-PLATFORM_ADMIN from deleting/deactivating staff or admin accounts
+    if (actor && actor.role !== Role.PLATFORM_ADMIN && existing.role !== Role.STUDENT) {
+      throw new ForbiddenException('Only a PLATFORM_ADMIN can remove staff or administrator accounts');
+    }
+    if (actor && actor.id === id) {
+      throw new ForbiddenException('You cannot delete your own active administrator account');
     }
 
     const totalHistory =

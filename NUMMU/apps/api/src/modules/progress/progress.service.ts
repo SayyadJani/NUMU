@@ -571,9 +571,10 @@ export class ProgressService {
 
   /**
    * Helper to format a Date into YYYY-MM-DD with an optional timezone offset in minutes.
+   * Positive offsetMinutes means ahead of UTC (e.g. IST = +330 -> UTC + 330m).
    */
   private formatDateWithOffset(date: Date, offsetMinutes: number): string {
-    const adjusted = new Date(date.getTime() - offsetMinutes * 60000);
+    const adjusted = new Date(date.getTime() + offsetMinutes * 60000);
     const year = adjusted.getUTCFullYear();
     const month = String(adjusted.getUTCMonth() + 1).padStart(2, '0');
     const day = String(adjusted.getUTCDate()).padStart(2, '0');

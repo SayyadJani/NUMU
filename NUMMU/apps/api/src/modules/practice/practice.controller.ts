@@ -1,14 +1,43 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { IsIn, IsNotEmpty, IsObject, IsOptional, IsString, MaxLength } from 'class-validator';
 import { Public } from '../auth/decorators/public.decorator';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import {
   CurrentUser,
   type AuthenticatedUser,
 } from '../auth/decorators/current-user.decorator';
 import { PracticeService } from './practice.service';
 
+export class RecordStudentPracticeEventDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(64)
+  eventType!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @IsIn(['CORE_CS', 'CORE_TOPIC', 'CORE_QUESTION', 'SYSTEM_DESIGN', 'DEVELOPMENT', 'DSA'])
+  featureType!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  entityId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  topicId?: string;
+
+  @IsOptional()
+  @IsObject()
+  metadata?: Record<string, unknown>;
+}
+
 @ApiTags('Public Practice Tracks & Hub')
 @Controller('practice')
+@UseGuards(JwtAuthGuard)
 export class PracticeController {
   constructor(private readonly practiceService: PracticeService) {}
 
@@ -48,6 +77,7 @@ export class PracticeController {
   }
 
   @Post('events')
+  @ApiBearerAuth('JWT')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({
     summary:
@@ -55,21 +85,13 @@ export class PracticeController {
   })
   recordStudentPracticeEvent(
     @CurrentUser() user: AuthenticatedUser,
-    @Body()
-    body: {
-      eventType: string;
-      featureType: string;
-      entityId: string;
-      topicId?: string;
-      xpAmount?: number;
-      metadata?: Record<string, unknown>;
-      idempotencyKey?: string;
-    },
+    @Body() body: RecordStudentPracticeEventDto,
   ) {
     return this.practiceService.recordStudentPracticeEvent(user.id, body);
   }
 
   @Get('events/me')
+  @ApiBearerAuth('JWT')
   @ApiOperation({
     summary: 'Get authenticated student completed entities across Core CS, System Design, and Development tracks',
   })

@@ -23,9 +23,19 @@ export class TokenService {
     private readonly jwtService: JwtService,
     private readonly configService: ConfigService,
   ) {
-    this.accessSecret =
-      this.configService.get<string>('JWT_ACCESS_SECRET') ||
-      'numu_dev_super_secret_jwt_access_key_min_32_characters';
+    const configuredSecret = this.configService.get<string>('JWT_ACCESS_SECRET')?.trim();
+    const isProd = process.env['NODE_ENV'] === 'production';
+    const knownPlaceholder = 'numu_dev_super_secret_jwt_access_key_min_32_characters';
+
+    if (isProd) {
+      if (!configuredSecret || configuredSecret.length < 32 || configuredSecret === knownPlaceholder) {
+        throw new Error(
+          'CRITICAL SECURITY ERROR (SEC-03): JWT_ACCESS_SECRET must be explicitly configured to a strong secret (>= 32 chars) in production.',
+        );
+      }
+    }
+
+    this.accessSecret = configuredSecret || knownPlaceholder;
     this.accessExpiresIn =
       this.configService.get<string>('JWT_ACCESS_EXPIRES_IN') || '15m';
   }

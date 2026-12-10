@@ -72,13 +72,14 @@ export class UsersController {
   @ApiQuery({ name: 'role', required: false, enum: Role })
   @ApiQuery({ name: 'isActive', required: false })
   findAll(
+    @CurrentUser() actor: AuthenticatedUser,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
     @Query('search') search?: string,
     @Query('role') role?: Role,
     @Query('isActive') isActive?: string,
   ) {
-    return this.usersService.findAll(page, limit, { search, role, isActive });
+    return this.usersService.findAll(page, limit, { search, role, isActive }, actor);
   }
 
   @Get('id/:id')
@@ -87,8 +88,11 @@ export class UsersController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Retrieve user by internal ID with attempts & submissions (Admin/Trainer)' })
   @ApiParam({ name: 'id', description: 'User CUID' })
-  findOne(@Param('id') id: string) {
-    return this.usersService.findOne(id);
+  findOne(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.usersService.findOne(id, actor);
   }
 
   @Post()
@@ -97,8 +101,11 @@ export class UsersController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Admin create student or staff user' })
   @ApiResponse({ status: 201, description: 'User created successfully' })
-  create(@Body() dto: CreateUserDto) {
-    return this.usersService.create(dto);
+  create(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: CreateUserDto,
+  ) {
+    return this.usersService.create(dto, actor);
   }
 
   @Patch(':id')
@@ -107,10 +114,11 @@ export class UsersController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Admin update user role, status, profile, or reset password' })
   adminUpdate(
+    @CurrentUser() actor: AuthenticatedUser,
     @Param('id') id: string,
     @Body() dto: AdminUpdateUserDto,
   ) {
-    return this.usersService.adminUpdate(id, dto);
+    return this.usersService.adminUpdate(id, dto, actor);
   }
 
   @Delete(':id')
@@ -120,7 +128,10 @@ export class UsersController {
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Delete user account (Admin)' })
   @ApiParam({ name: 'id', description: 'User ID' })
-  remove(@Param('id') id: string) {
-    return this.usersService.remove(id);
+  remove(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.usersService.remove(id, actor);
   }
 }

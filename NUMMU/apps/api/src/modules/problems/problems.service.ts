@@ -277,6 +277,30 @@ export class ProblemsService {
       throw new NotFoundException(`Problem with slug "${slug}" not found`);
     }
 
+    // SEC-11: Block direct public access to test-only exam problems
+    if ((problem as any).isTestOnly && !isPrivileged) {
+      throw new NotFoundException(`Problem with slug "${slug}" not found`);
+    }
+
+    // SEC-11: Hide reference solutions & editorial if the student currently has an IN_PROGRESS test attempt containing this problem
+    let hideSolutionsForActiveExam = false;
+    if (!isPrivileged && currentUser?.id) {
+      const activeTestWithProblem = await this.prisma.testAttempt.findFirst({
+        where: {
+          userId: currentUser.id,
+          status: 'IN_PROGRESS',
+          expiresAt: { gt: new Date() },
+          test: {
+            questions: {
+              some: { problemId: problem.id },
+            },
+          },
+        },
+        select: { id: true },
+      });
+      hideSolutionsForActiveExam = Boolean(activeTestWithProblem);
+    }
+
     return {
       id: problem.id,
       slug: problem.slug,
@@ -286,10 +310,10 @@ export class ProblemsService {
       executionMode: problem.executionMode,
       description: problem.description,
       constraints: problem.constraints,
-      hints: problem.hints,
-      editorial: problem.editorial,
+      hints: hideSolutionsForActiveExam ? [] : problem.hints,
+      editorial: hideSolutionsForActiveExam ? null : problem.editorial,
       boilerplate: problem.boilerplate as Record<string, string>,
-      solutions: problem.solutions || [],
+      solutions: hideSolutionsForActiveExam ? [] : problem.solutions || [],
       acceptanceRate: problem.acceptanceRate,
       isTestOnly: (problem as any).isTestOnly ?? false,
       testTag: (problem as any).testTag ?? null,

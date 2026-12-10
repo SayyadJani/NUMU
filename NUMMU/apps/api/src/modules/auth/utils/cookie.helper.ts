@@ -53,13 +53,21 @@ export function setAuthCookies(
     getCookieOptions(isProd, '/', 15 * 60 * 1000),
   );
 
-  // 7 days for refresh token (only updated when a new refresh token is explicitly issued)
+  // 7 days for refresh token (scoped to /api/v1/auth so it is not sent on every general API call)
   if (refreshToken) {
     res.cookie(
       names.refresh,
       refreshToken,
-      getCookieOptions(isProd, '/', 7 * 24 * 60 * 60 * 1000),
+      getCookieOptions(isProd, '/api/v1/auth', 7 * 24 * 60 * 60 * 1000),
     );
+    // Clear any legacy root-path refresh cookie so there is no duplicate cookie ambiguity
+    res.cookie(names.refresh, '', {
+      httpOnly: true,
+      secure: isProd,
+      sameSite: 'lax',
+      path: '/',
+      maxAge: 0,
+    });
   }
 }
 
@@ -79,18 +87,15 @@ export function clearAuthCookies(res: Response, scope: NumuAppScope = 'web'): vo
     httpOnly: true,
     secure: isProd,
     sameSite: 'lax',
-    path: '/',
+    path: '/api/v1/auth',
     maxAge: 0,
   });
 
-  if (scope === 'web') {
-    // Also clear any legacy scoped cookies on /api/v1/auth
-    res.cookie(REFRESH_TOKEN_COOKIE, '', {
-      httpOnly: true,
-      secure: isProd,
-      sameSite: 'lax',
-      path: '/api/v1/auth',
-      maxAge: 0,
-    });
-  }
+  res.cookie(names.refresh, '', {
+    httpOnly: true,
+    secure: isProd,
+    sameSite: 'lax',
+    path: '/',
+    maxAge: 0,
+  });
 }

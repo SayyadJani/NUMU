@@ -3,6 +3,7 @@ import {
   type CanActivate,
   type ExecutionContext,
   UnauthorizedException,
+  ServiceUnavailableException,
   Logger,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
@@ -135,8 +136,20 @@ export class JwtAuthGuard implements CanActivate {
         errMsg.includes('Server has closed the connection');
 
       if (isTransientDbError) {
+        // SEC-07: Never bypass DB session/revocation verification for state-mutating requests or admin routes
+        const isSafeReadMethod = request.method === 'GET' || request.method === 'HEAD';
+        const isAdminRoute = request.originalUrl?.includes('/api/v1/admin');
+        if (!isSafeReadMethod || isAdminRoute) {
+          this.logger.error(
+            `Blocked ${request.method} ${request.originalUrl} during database outage (${errCode ?? 'P1001'}) to prevent revoked-session bypass.`,
+          );
+          throw new ServiceUnavailableException(
+            'Authentication database is temporarily unavailable. Please retry in a moment.',
+          );
+        }
+
         this.logger.warn(
-          `Database unreachable in JwtAuthGuard (${errCode ?? 'P1001'}); falling back to verified JWT claims for user ${payload.sub}`,
+          `Database unreachable in JwtAuthGuard (${errCode ?? 'P1001'}); falling back to verified JWT claims for read-only request by user ${payload.sub}`,
         );
         request.user = {
           id: payload.sub,

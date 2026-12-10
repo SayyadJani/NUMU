@@ -11,15 +11,35 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
   const logger = new Logger('Bootstrap');
 
+  // SEC-14: Trust reverse proxy (1 hop) so ThrottlerGuard & session logs use real client IP
+  const expressInstance = app.getHttpAdapter().getInstance();
+  if (expressInstance && typeof expressInstance.set === 'function') {
+    expressInstance.set('trust proxy', 1);
+  }
+
   // Allow larger payloads (up to 15MB) for bulk JSON & base64 DOCX/DOC/PDF document uploads
   app.use(json({ limit: '15mb' }));
   app.use(urlencoded({ limit: '15mb', extended: true }));
 
-  // Security Headers via Helmet (disabling CSP for Swagger UI compatibility)
+  // SEC-14: Security Headers via Helmet (strict frameguard, HSTS, nosniff, referrerPolicy)
   app.use(
     helmet({
-      contentSecurityPolicy: false,
+      contentSecurityPolicy:
+        process.env['NODE_ENV'] === 'production'
+          ? {
+              directives: {
+                defaultSrc: ["'self'"],
+                scriptSrc: ["'self'"],
+                styleSrc: ["'self'", "'unsafe-inline'"],
+                imgSrc: ["'self'", 'data:', 'https:'],
+                objectSrc: ["'none'"],
+                frameAncestors: ["'none'"],
+              },
+            }
+          : false,
       crossOriginEmbedderPolicy: false,
+      frameguard: { action: 'deny' },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     }),
   );
 
@@ -137,35 +157,37 @@ async function bootstrap() {
     next();
   });
 
-  // Swagger OpenAPI Documentation
-  const config = new DocumentBuilder()
-    .setTitle('NUMU API')
-    .setDescription('NUMU Developer Platform Core Backend API - Phase 3 DSA Engine & Content Management')
-    .setVersion('3.0')
-    .addTag('Health', 'System and database health checks')
-    .addTag('Auth', 'Authentication, session management, and recovery')
-    .addTag('Users', 'User management and administrative operations')
-    .addTag('Profiles', 'User profile retrieval and updates')
-    .addTag('Organizations', 'Multi-tenant organization membership and management')
-    .addTag('Topics', 'DSA topic curriculum, categorization, and problem syllabus')
-    .addTag('Problems', 'DSA problem repository, statement details, and catalog filters')
-    .addTag('Submissions', 'Code submission, compilation, and evaluation pipeline')
-    .addTag('Progress & Analytics', 'Student coding progress, topic mastery, and activity tracking')
-    .addBearerAuth(
-      {
-        type: 'http',
-        scheme: 'bearer',
-        bearerFormat: 'JWT',
-        name: 'JWT',
-        description: 'Enter JWT access token or rely on HttpOnly cookie numu_access_token',
-        in: 'header',
-      },
-      'bearer',
-    )
-    .build();
+  // SEC-13: Only expose Swagger OpenAPI Documentation in non-production environments (or when explicitly enabled)
+  if (process.env['NODE_ENV'] !== 'production' || process.env['ENABLE_SWAGGER'] === 'true') {
+    const config = new DocumentBuilder()
+      .setTitle('NUMU API')
+      .setDescription('NUMU Developer Platform Core Backend API - Phase 3 DSA Engine & Content Management')
+      .setVersion('3.0')
+      .addTag('Health', 'System and database health checks')
+      .addTag('Auth', 'Authentication, session management, and recovery')
+      .addTag('Users', 'User management and administrative operations')
+      .addTag('Profiles', 'User profile retrieval and updates')
+      .addTag('Organizations', 'Multi-tenant organization membership and management')
+      .addTag('Topics', 'DSA topic curriculum, categorization, and problem syllabus')
+      .addTag('Problems', 'DSA problem repository, statement details, and catalog filters')
+      .addTag('Submissions', 'Code submission, compilation, and evaluation pipeline')
+      .addTag('Progress & Analytics', 'Student coding progress, topic mastery, and activity tracking')
+      .addBearerAuth(
+        {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'JWT',
+          name: 'JWT',
+          description: 'Enter JWT access token or rely on HttpOnly cookie numu_access_token',
+          in: 'header',
+        },
+        'bearer',
+      )
+      .build();
 
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('api/docs', app, document);
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('api/docs', app, document);
+  }
 
   // Enable graceful shutdown hooks so old watchers release port 4000 cleanly on hot-reload
   app.enableShutdownHooks();

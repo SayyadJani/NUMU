@@ -900,16 +900,16 @@ export class TestsService {
     });
 
     if (passed) {
-      try {
-        await this.gamificationService.awardSolveReward({
+      void this.gamificationService
+        .awardSolveReward({
           userId,
           problemId: test.questions[0]?.problemId || '',
           difficulty: 'MEDIUM',
           submissionId: finalized.id,
+        })
+        .catch((err) => {
+          this.logger.error(`Error awarding test completion XP: ${(err as Error).message}`);
         });
-      } catch (err) {
-        this.logger.error(`Error awarding test completion XP: ${(err as Error).message}`);
-      }
     }
 
     return {

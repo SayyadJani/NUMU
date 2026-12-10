@@ -280,13 +280,23 @@ export class PracticeService {
       eventType === 'TOPIC_STARTED' ||
       eventType === 'CORE_QUIZ_FAILED';
 
-    const xpAmount = isNonQualifying
-      ? 0
-      : Math.max(0, Math.min(100, Number(payload.xpAmount ?? 15)));
+    // SEC-15: Server-authoritative XP reward table. Never trust client-supplied xpAmount or idempotencyKey.
+    const SERVER_EVENT_XP_POLICY: Record<string, number> = {
+      QUESTION_OPENED: 0,
+      TOPIC_STARTED: 0,
+      CORE_QUIZ_FAILED: 0,
+      CORE_QUIZ_PASSED: 15,
+      CORE_TOPIC_COMPLETED: 20,
+      SYSTEM_DESIGN_COMPLETED: 25,
+      DEV_MILESTONE_COMPLETED: 25,
+      DEV_MODULE_COMPLETED: 20,
+      LEARNING_ACTIVITY_COMPLETED: 15,
+    };
 
-    const idempotencyKey =
-      payload.idempotencyKey ||
-      `${eventType.toLowerCase()}:${userId}:${featureType.toLowerCase()}:${entityId}`;
+    const xpAmount = SERVER_EVENT_XP_POLICY[eventType] ?? (isNonQualifying ? 0 : 15);
+
+    // Deterministic server-enforced idempotency key per (userId, featureType, entityId, eventType)
+    const idempotencyKey = `${eventType.toLowerCase()}:${userId}:${featureType.toLowerCase()}:${entityId.slice(0, 80)}`;
 
     const compactMeta = JSON.stringify({
       v: '2.0',

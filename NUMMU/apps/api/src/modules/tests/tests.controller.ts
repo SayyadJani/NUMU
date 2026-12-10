@@ -23,6 +23,7 @@ import { ReportViolationDto, FinalizeAttemptDto } from './dto/report-violation.d
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { Public } from '../auth/decorators/public.decorator';
 import { CurrentUser, type AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { Throttle } from '@nestjs/throttler';
 
 @ApiTags('Weekly Tests')
 @Controller('tests')
@@ -79,6 +80,7 @@ export class TestsController {
 
   @Post(':slug/attempt/run')
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 15, ttl: 60000 } })
   @ApiBearerAuth('JWT')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Run test code against public sample testcases via Judge0' })
@@ -93,6 +95,7 @@ export class TestsController {
 
   @Post(':slug/attempt/submit-question')
   @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
   @ApiBearerAuth('JWT')
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Submit solution for evaluation against full hidden test suite' })

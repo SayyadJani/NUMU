@@ -48,7 +48,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly passwordService: PasswordService,
     private readonly tokenService: TokenService,
-  ) {}
+  ) { }
 
   /**
    * Registers a new user with default STUDENT role and initializes their profile.
@@ -61,22 +61,15 @@ export class AuthService {
     const email = dto.email.toLowerCase().trim();
     const username = dto.username ? dto.username.toLowerCase().trim() : null;
 
-    // Check duplicate email
-    const existingEmail = await this.prisma.user.findUnique({
-      where: { email },
+    // SEC-17: Check duplicate email or username with unified conflict message to prevent account enumeration
+    const existingAccount = await this.prisma.user.findFirst({
+      where: username
+        ? { OR: [{ email }, { username }] }
+        : { email },
+      select: { id: true },
     });
-    if (existingEmail) {
-      throw new ConflictException('An account with this email address already exists');
-    }
-
-    // Check duplicate username if provided
-    if (username) {
-      const existingUsername = await this.prisma.user.findUnique({
-        where: { username },
-      });
-      if (existingUsername) {
-        throw new ConflictException('This username is already taken');
-      }
+    if (existingAccount) {
+      throw new ConflictException('An account with the provided email or username already exists');
     }
 
     // Hash password with Argon2id
@@ -126,13 +119,7 @@ export class AuthService {
       };
     } catch (err) {
       if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
-        const target = (err.meta?.['target'] as string[]) || [];
-        if (target.includes('email')) {
-          throw new ConflictException('An account with this email address already exists');
-        }
-        if (target.includes('username')) {
-          throw new ConflictException('This username is already taken');
-        }
+        throw new ConflictException('An account with the provided email or username already exists');
       }
       throw err;
     }
@@ -229,205 +216,205 @@ export class AuthService {
           }),
         );
 
-      if (!tokenRecord) {
-        throw new UnauthorizedException('Invalid or expired refresh token');
-      }
-
-      // Check for token revocation / replacement
-      if (tokenRecord.isRevoked || tokenRecord.replacedByTokenHash) {
-        if (tokenRecord.replacedByTokenHash) {
-          const successor = await this.prisma.refreshToken.findUnique({
-            where: { tokenHash: tokenRecord.replacedByTokenHash },
-            include: { session: true },
-          });
-
-          const IDLE_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;
-
-          // 1. Consistency: Successor must belong to the exact same family, user, and session
-          const isConsistent =
-            Boolean(successor) &&
-            successor?.family === tokenRecord.family &&
-            successor?.userId === tokenRecord.userId &&
-            successor?.sessionId === tokenRecord.sessionId;
-
-          // 2. Successor Token State: Must not be revoked, must NOT be replaced/rotated itself, and must not be expired
-          const isSuccessorValid =
-            Boolean(successor) &&
-            !successor?.isRevoked &&
-            successor?.replacedByTokenHash === null && // Never allow a consumed token whose successor was already rotated
-            Boolean(successor?.expiresAt && successor.expiresAt.getTime() > now);
-
-          // 3. Session State: If linked, session must be active, not revoked, within absolute 30-day max, and not idle
-          const isSessionValid =
-            Boolean(successor) &&
-            (!successor?.session ||
-              (!successor.session.isRevoked &&
-                successor.session.expiresAt.getTime() > now &&
-                (!successor.session.lastActivityAt ||
-                  now - successor.session.lastActivityAt.getTime() <= IDLE_TIMEOUT_MS)));
-
-          // 4. User and Timing: User must be active and request within legitimate 15-second grace window
-          const isWithinGrace =
-            Boolean(successor) &&
-            isConsistent &&
-            isSuccessorValid &&
-            isSessionValid &&
-            tokenRecord.user.isActive &&
-            now - successor!.createdAt.getTime() <= REFRESH_GRACE_PERIOD_MS;
-
-          if (isWithinGrace) {
-            this.logger.log(
-              `Concurrent refresh within ${now - successor!.createdAt.getTime()}ms grace window for user ${tokenRecord.userId}. Re-issuing access credentials.`,
-            );
-
-            // Do NOT mint additional refresh tokens. Return access token for the active session.
-            const accessToken = this.tokenService.generateAccessToken({
-              sub: tokenRecord.user.id,
-              email: tokenRecord.user.email,
-              username: tokenRecord.user.username,
-              role: tokenRecord.user.role,
-              sid: tokenRecord.sessionId || undefined,
-            });
-
-            return {
-              user: this.sanitizeUser(tokenRecord.user),
-              accessToken,
-              sessionId: tokenRecord.sessionId || undefined,
-            };
-          }
+        if (!tokenRecord) {
+          throw new UnauthorizedException('Invalid or expired refresh token');
         }
 
-        // Beyond grace window, successor revoked, or successor already rotated: Replay attack detected!
-        this.logger.warn(
-          `🚨 Security Alert: Refresh token reuse/replay detected for user ${tokenRecord.userId}, family ${tokenRecord.family}. Revoking session and token family.`,
-        );
-        await this.prisma.$transaction([
-          this.prisma.refreshToken.updateMany({
-            where: { family: tokenRecord.family },
-            data: { isRevoked: true },
-          }),
-          ...(tokenRecord.sessionId
-            ? [
+        // Check for token revocation / replacement
+        if (tokenRecord.isRevoked || tokenRecord.replacedByTokenHash) {
+          if (tokenRecord.replacedByTokenHash) {
+            const successor = await this.prisma.refreshToken.findUnique({
+              where: { tokenHash: tokenRecord.replacedByTokenHash },
+              include: { session: true },
+            });
+
+            const IDLE_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;
+
+            // 1. Consistency: Successor must belong to the exact same family, user, and session
+            const isConsistent =
+              Boolean(successor) &&
+              successor?.family === tokenRecord.family &&
+              successor?.userId === tokenRecord.userId &&
+              successor?.sessionId === tokenRecord.sessionId;
+
+            // 2. Successor Token State: Must not be revoked, must NOT be replaced/rotated itself, and must not be expired
+            const isSuccessorValid =
+              Boolean(successor) &&
+              !successor?.isRevoked &&
+              successor?.replacedByTokenHash === null && // Never allow a consumed token whose successor was already rotated
+              Boolean(successor?.expiresAt && successor.expiresAt.getTime() > now);
+
+            // 3. Session State: If linked, session must be active, not revoked, within absolute 30-day max, and not idle
+            const isSessionValid =
+              Boolean(successor) &&
+              (!successor?.session ||
+                (!successor.session.isRevoked &&
+                  successor.session.expiresAt.getTime() > now &&
+                  (!successor.session.lastActivityAt ||
+                    now - successor.session.lastActivityAt.getTime() <= IDLE_TIMEOUT_MS)));
+
+            // 4. User and Timing: User must be active and request within legitimate 15-second grace window
+            const isWithinGrace =
+              Boolean(successor) &&
+              isConsistent &&
+              isSuccessorValid &&
+              isSessionValid &&
+              tokenRecord.user.isActive &&
+              now - successor!.createdAt.getTime() <= REFRESH_GRACE_PERIOD_MS;
+
+            if (isWithinGrace) {
+              this.logger.log(
+                `Concurrent refresh within ${now - successor!.createdAt.getTime()}ms grace window for user ${tokenRecord.userId}. Re-issuing access credentials.`,
+              );
+
+              // Do NOT mint additional refresh tokens. Return access token for the active session.
+              const accessToken = this.tokenService.generateAccessToken({
+                sub: tokenRecord.user.id,
+                email: tokenRecord.user.email,
+                username: tokenRecord.user.username,
+                role: tokenRecord.user.role,
+                sid: tokenRecord.sessionId || undefined,
+              });
+
+              return {
+                user: this.sanitizeUser(tokenRecord.user),
+                accessToken,
+                sessionId: tokenRecord.sessionId || undefined,
+              };
+            }
+          }
+
+          // Beyond grace window, successor revoked, or successor already rotated: Replay attack detected!
+          this.logger.warn(
+            `🚨 Security Alert: Refresh token reuse/replay detected for user ${tokenRecord.userId}, family ${tokenRecord.family}. Revoking session and token family.`,
+          );
+          await this.prisma.$transaction([
+            this.prisma.refreshToken.updateMany({
+              where: { family: tokenRecord.family },
+              data: { isRevoked: true },
+            }),
+            ...(tokenRecord.sessionId
+              ? [
                 this.prisma.session.updateMany({
                   where: { id: tokenRecord.sessionId, isRevoked: false },
                   data: { isRevoked: true, revokedAt: new Date(now) },
                 }),
               ]
-            : []),
-        ]);
-        throw new UnauthorizedException('Security violation: token reuse detected. Please log in again.');
-      }
-
-      // Check token expiration
-      if (tokenRecord.expiresAt < new Date(now)) {
-        throw new UnauthorizedException('Refresh token has expired');
-      }
-
-      // Check session status if linked
-      if (tokenRecord.session) {
-        if (tokenRecord.session.isRevoked) {
-          throw new UnauthorizedException('Session has been revoked');
+              : []),
+          ]);
+          throw new UnauthorizedException('Security violation: token reuse detected. Please log in again.');
         }
 
-        // Absolute session ceiling (30 days from establishment)
-        if (tokenRecord.session.expiresAt.getTime() <= now) {
-          throw new UnauthorizedException('Session has reached its maximum lifetime. Please log in again.');
+        // Check token expiration
+        if (tokenRecord.expiresAt < new Date(now)) {
+          throw new UnauthorizedException('Refresh token has expired');
         }
 
-        // Idle expiration (7 days of inactivity)
-        const IDLE_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;
-        if (now - tokenRecord.session.lastActivityAt.getTime() > IDLE_TIMEOUT_MS) {
-          throw new UnauthorizedException('Session has expired due to inactivity. Please log in again.');
-        }
-      }
+        // Check session status if linked
+        if (tokenRecord.session) {
+          if (tokenRecord.session.isRevoked) {
+            throw new UnauthorizedException('Session has been revoked');
+          }
 
-      const user = tokenRecord.user;
-      if (!user.isActive) {
-        throw new UnauthorizedException('User account has been deactivated');
-      }
+          // Absolute session ceiling (30 days from establishment)
+          if (tokenRecord.session.expiresAt.getTime() <= now) {
+            throw new UnauthorizedException('Session has reached its maximum lifetime. Please log in again.');
+          }
 
-      // Rotate: Issue new refresh token in the same family and revoke previous one conditionally/atomically
-      const newRefreshTokenRaw = this.tokenService.generateSecureRandomToken();
-      const newTokenHash = this.tokenService.hashToken(newRefreshTokenRaw);
-
-      const IDLE_EXPIRES_MS = 7 * 24 * 60 * 60 * 1000;
-      const proposedIdleExpiresAt = now + IDLE_EXPIRES_MS;
-      // CRITICAL: Refreshing a token must never extend a session beyond its absolute maximum
-      const maxAllowedExpiresAt = tokenRecord.session
-        ? tokenRecord.session.expiresAt.getTime()
-        : proposedIdleExpiresAt;
-      const finalExpiresAt = new Date(Math.min(proposedIdleExpiresAt, maxAllowedExpiresAt));
-
-      if (finalExpiresAt.getTime() <= now) {
-        throw new UnauthorizedException('Session has reached its maximum absolute duration. Please log in again.');
-      }
-
-      // Atomic conditional rotation with cloud DB timeout tolerance
-      const rotationSuccess = await this.prisma.$transaction(async (tx) => {
-        const updateResult = await tx.refreshToken.updateMany({
-          where: {
-            id: tokenRecord.id,
-            isRevoked: false,
-            replacedByTokenHash: null,
-          },
-          data: {
-            isRevoked: true,
-            replacedByTokenHash: newTokenHash,
-          },
-        });
-
-        // If affected rows === 0, another concurrent request won the rotation race
-        if (updateResult.count === 0) {
-          return false;
+          // Idle expiration (7 days of inactivity)
+          const IDLE_TIMEOUT_MS = 7 * 24 * 60 * 60 * 1000;
+          if (now - tokenRecord.session.lastActivityAt.getTime() > IDLE_TIMEOUT_MS) {
+            throw new UnauthorizedException('Session has expired due to inactivity. Please log in again.');
+          }
         }
 
-        // ONLY the winning request creates the new token
-        await tx.refreshToken.create({
-          data: {
-            userId: user.id,
-            sessionId: tokenRecord.sessionId,
-            tokenHash: newTokenHash,
-            family: tokenRecord.family,
-            expiresAt: finalExpiresAt,
-            userAgent: userAgent || tokenRecord.userAgent,
-            ipAddress: ipAddress || tokenRecord.ipAddress,
-          },
-        });
+        const user = tokenRecord.user;
+        if (!user.isActive) {
+          throw new UnauthorizedException('User account has been deactivated');
+        }
 
-        if (tokenRecord.sessionId) {
-          await tx.session.updateMany({
+        // Rotate: Issue new refresh token in the same family and revoke previous one conditionally/atomically
+        const newRefreshTokenRaw = this.tokenService.generateSecureRandomToken();
+        const newTokenHash = this.tokenService.hashToken(newRefreshTokenRaw);
+
+        const IDLE_EXPIRES_MS = 7 * 24 * 60 * 60 * 1000;
+        const proposedIdleExpiresAt = now + IDLE_EXPIRES_MS;
+        // CRITICAL: Refreshing a token must never extend a session beyond its absolute maximum
+        const maxAllowedExpiresAt = tokenRecord.session
+          ? tokenRecord.session.expiresAt.getTime()
+          : proposedIdleExpiresAt;
+        const finalExpiresAt = new Date(Math.min(proposedIdleExpiresAt, maxAllowedExpiresAt));
+
+        if (finalExpiresAt.getTime() <= now) {
+          throw new UnauthorizedException('Session has reached its maximum absolute duration. Please log in again.');
+        }
+
+        // Atomic conditional rotation with cloud DB timeout tolerance
+        const rotationSuccess = await this.prisma.$transaction(async (tx) => {
+          const updateResult = await tx.refreshToken.updateMany({
             where: {
-              id: tokenRecord.sessionId,
+              id: tokenRecord.id,
               isRevoked: false,
-              expiresAt: { gt: new Date(now) },
+              replacedByTokenHash: null,
             },
-            data: { lastActivityAt: new Date(now) },
+            data: {
+              isRevoked: true,
+              replacedByTokenHash: newTokenHash,
+            },
           });
+
+          // If affected rows === 0, another concurrent request won the rotation race
+          if (updateResult.count === 0) {
+            return false;
+          }
+
+          // ONLY the winning request creates the new token
+          await tx.refreshToken.create({
+            data: {
+              userId: user.id,
+              sessionId: tokenRecord.sessionId,
+              tokenHash: newTokenHash,
+              family: tokenRecord.family,
+              expiresAt: finalExpiresAt,
+              userAgent: userAgent || tokenRecord.userAgent,
+              ipAddress: ipAddress || tokenRecord.ipAddress,
+            },
+          });
+
+          if (tokenRecord.sessionId) {
+            await tx.session.updateMany({
+              where: {
+                id: tokenRecord.sessionId,
+                isRevoked: false,
+                expiresAt: { gt: new Date(now) },
+              },
+              data: { lastActivityAt: new Date(now) },
+            });
+          }
+
+          return true;
+        }, { maxWait: 15000, timeout: 30000 });
+
+        if (rotationSuccess) {
+          const accessToken = this.tokenService.generateAccessToken({
+            sub: user.id,
+            email: user.email,
+            username: user.username,
+            role: user.role,
+            sid: tokenRecord.sessionId || undefined,
+          });
+
+          return {
+            user: this.sanitizeUser(user),
+            accessToken,
+            refreshToken: newRefreshTokenRaw,
+            sessionId: tokenRecord.sessionId || undefined,
+          };
         }
 
-        return true;
-      }, { maxWait: 15000, timeout: 30000 });
-
-      if (rotationSuccess) {
-        const accessToken = this.tokenService.generateAccessToken({
-          sub: user.id,
-          email: user.email,
-          username: user.username,
-          role: user.role,
-          sid: tokenRecord.sessionId || undefined,
-        });
-
-        return {
-          user: this.sanitizeUser(user),
-          accessToken,
-          refreshToken: newRefreshTokenRaw,
-          sessionId: tokenRecord.sessionId || undefined,
-        };
+        // If rotation failed due to concurrency race, retry loop will re-read state (strictly bounded to 2 attempts)
+        this.logger.warn(`Refresh conflict on token ${tokenRecord.id}. Retrying bounded read (attempt ${attempt}/${MAX_ROTATION_ATTEMPTS})...`);
       }
-
-      // If rotation failed due to concurrency race, retry loop will re-read state (strictly bounded to 2 attempts)
-      this.logger.warn(`Refresh conflict on token ${tokenRecord.id}. Retrying bounded read (attempt ${attempt}/${MAX_ROTATION_ATTEMPTS})...`);
-    }
     } catch (err) {
       if (err instanceof UnauthorizedException) {
         throw err;

@@ -18,12 +18,16 @@ export class HealthController {
       dbStatus = 'disconnected';
     }
 
+    const isProd = process.env['NODE_ENV'] === 'production';
+
     return {
       status: 'ok',
       timestamp: new Date().toISOString(),
-      uptime: process.uptime(),
       database: dbStatus,
-      environment: process.env['NODE_ENV'] || 'development',
+      ...(!isProd && {
+        uptime: process.uptime(),
+        environment: process.env['NODE_ENV'] || 'development',
+      }),
     };
   }
 }

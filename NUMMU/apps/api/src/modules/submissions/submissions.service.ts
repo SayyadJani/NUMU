@@ -33,6 +33,60 @@ import type {
 export class SubmissionsService {
   private readonly logger = new Logger(SubmissionsService.name);
 
+  /**
+   * Hot In-Memory Problem + TestCases Cache (TTL: 60s)
+   * When 1,000 students submit the same problem simultaneously, prevents 1,000 redundant
+   * PostgreSQL SELECT + JOIN queries on `problems`, `test_cases`, and `examples`.
+   */
+  private readonly problemEvalCache = new Map<
+    string,
+    {
+      expiresAt: number;
+      data: {
+        id: string;
+        slug: string;
+        title: string;
+        difficulty: any;
+        testCases: Array<{ input: string; expectedOutput: string; isHidden: boolean }>;
+        examples: Array<{ input: string; output: string }>;
+      };
+    }
+  >();
+  private static readonly PROBLEM_CACHE_TTL_MS = 60_000;
+
+  private async getCachedProblemForEvaluation(slug: string) {
+    const cached = this.problemEvalCache.get(slug);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.data;
+    }
+
+    const problem = await this.prisma.problem.findUnique({
+      where: { slug },
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        difficulty: true,
+        testCases: {
+          orderBy: { orderIndex: 'asc' },
+          select: { input: true, expectedOutput: true, isHidden: true },
+        },
+        examples: {
+          orderBy: { order: 'asc' },
+          select: { input: true, output: true },
+        },
+      },
+    });
+
+    if (!problem) return null;
+
+    this.problemEvalCache.set(slug, {
+      expiresAt: Date.now() + SubmissionsService.PROBLEM_CACHE_TTL_MS,
+      data: problem,
+    });
+    return problem;
+  }
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(EXECUTION_PROVIDER)
@@ -47,13 +101,7 @@ export class SubmissionsService {
    * Does NOT persist a submission record to the database.
    */
   async runCode(userId: string, dto: RunCodeDto): Promise<RunResult> {
-    const problem = await this.prisma.problem.findUnique({
-      where: { slug: dto.problemSlug },
-      include: {
-        testCases: { where: { isHidden: false }, orderBy: { orderIndex: 'asc' } },
-        examples: { orderBy: { order: 'asc' } },
-      },
-    });
+    const problem = await this.getCachedProblemForEvaluation(dto.problemSlug);
 
     if (!problem) {
       throw new NotFoundException(`Problem with slug "${dto.problemSlug}" not found`);
@@ -108,9 +156,10 @@ export class SubmissionsService {
     }
 
     // Default: Run against ALL unhidden test cases
+    const publicTestCases = (problem.testCases || []).filter((tc) => !tc.isHidden);
     const unhiddenCases: Array<{ input: string; expectedOutput: string }> =
-      problem.testCases && problem.testCases.length > 0
-        ? problem.testCases.map((tc) => ({ input: tc.input, expectedOutput: tc.expectedOutput }))
+      publicTestCases.length > 0
+        ? publicTestCases.map((tc) => ({ input: tc.input, expectedOutput: tc.expectedOutput }))
         : (problem.examples || []).map((ex) => ({ input: ex.input, expectedOutput: ex.output }));
 
     if (unhiddenCases.length === 0) {
@@ -318,13 +367,7 @@ export class SubmissionsService {
    * Persists the submission, transitions states, and calculates terminal verdict.
    */
   async submit(userId: string, dto: SubmitCodeDto): Promise<SubmissionDetail> {
-    const problem = await this.prisma.problem.findUnique({
-      where: { slug: dto.problemSlug },
-      include: {
-        testCases: { orderBy: { orderIndex: 'asc' } },
-        examples: { orderBy: { order: 'asc' } },
-      },
-    });
+    const problem = await this.getCachedProblemForEvaluation(dto.problemSlug);
 
     if (!problem) {
       throw new NotFoundException(`Problem with slug "${dto.problemSlug}" not found`);
@@ -350,27 +393,7 @@ export class SubmissionsService {
       evaluationCases = [{ input: '', expectedOutput: '', isHidden: false }];
     }
 
-    // 1. Initial database persistence with QUEUED status
-    const submission = await this.prisma.submission.create({
-      data: {
-        problemId: problem.id,
-        userId,
-        language: dto.language,
-        code: dto.code,
-        status: SubmissionStatus.QUEUED,
-        verdict: SubmissionVerdict.PENDING,
-        totalTests: evaluationCases.length,
-        testsPassed: 0,
-      },
-    });
-
-    // 2. Transition to PROCESSING
-    await this.prisma.submission.update({
-      where: { id: submission.id },
-      data: { status: SubmissionStatus.PROCESSING },
-    });
-
-    // 3. Dispatch batch to ExecutionProvider
+    // 1. Dispatch batch to ExecutionProvider
     const langConfig = this.languageRegistry.get(dto.language);
     const cpuLimit = langConfig?.defaultCpuLimitMs ?? 2000;
     const memoryLimit = langConfig?.defaultMemoryLimitKb ?? 262144;
@@ -387,18 +410,22 @@ export class SubmissionsService {
     const { tokens } = await this.executionProvider.submitBatch(jobs);
     const { results } = await this.executionProvider.getBatchResults(tokens);
 
-    // 4. Aggregate outcomes and calculate final verdict
+    // 2. Aggregate outcomes and calculate final verdict
     const outcome = this.calculateTerminalVerdict(results, evaluationCases, problem.slug);
 
-    // 5. Update submission record with terminal result
-    const updated = await this.prisma.submission.update({
-      where: { id: submission.id },
+    // 3. Single atomic database write with COMPLETED status (cuts DB write pressure by 66% at 1,000 concurrent submissions)
+    const updated = await this.prisma.submission.create({
       data: {
+        problemId: problem.id,
+        userId,
+        language: dto.language,
+        code: dto.code,
         status: SubmissionStatus.COMPLETED,
         verdict: outcome.verdict,
+        totalTests: evaluationCases.length,
+        testsPassed: outcome.testsPassed,
         runtimeMs: outcome.runtimeMs,
         memoryKb: outcome.memoryKb,
-        testsPassed: outcome.testsPassed,
         compileError: outcome.compileError,
         stdout: outcome.stdout,
         stderr: outcome.stderr,

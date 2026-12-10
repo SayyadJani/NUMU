@@ -37,8 +37,21 @@ export class ProfilesController {
   @ApiOperation({ summary: 'Get current user profile with complete metrics' })
   @ApiResponse({ status: 200, description: 'Current user profile details' })
   async getMyProfile(@CurrentUser() user: AuthenticatedUser) {
-    const userRecord = await this.usersService.findMe(user.id);
-    return this.enrichProfileWithStats(userRecord);
+    try {
+      const userRecord = await this.usersService.findMe(user.id);
+      return await this.enrichProfileWithStats(userRecord);
+    } catch {
+      return this.enrichProfileWithStats({
+        id: user.id,
+        email: user.email,
+        username: user.username,
+        name: user.name || user.username,
+        role: user.role,
+        isEmailVerified: user.isEmailVerified,
+        createdAt: new Date(),
+        profile: null,
+      });
+    }
   }
 
   @Patch('me')
@@ -59,14 +72,31 @@ export class ProfilesController {
   @ApiResponse({ status: 200, description: 'Public profile with stats' })
   @ApiResponse({ status: 404, description: 'User not found' })
   async getUserProfile(@Param('username') username: string) {
-    const userRecord = await this.usersService.findByUsername(username);
-    return this.enrichProfileWithStats(userRecord);
+    try {
+      const userRecord = await this.usersService.findByUsername(username);
+      return await this.enrichProfileWithStats(userRecord);
+    } catch (error: any) {
+      if (error?.status === 404) {
+        throw error;
+      }
+      return this.enrichProfileWithStats({
+        id: username,
+        email: '',
+        username,
+        name: username,
+        role: 'STUDENT',
+        isEmailVerified: false,
+        createdAt: new Date(),
+        profile: null,
+      });
+    }
   }
 
   private async enrichProfileWithStats(user: any) {
     const oneYearAgo = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString();
+    const tzOffsetMinutes = -new Date().getTimezoneOffset();
 
-    // Timeout helper to guarantee fast responses under any DB load
+    // Timeout helper to guarantee fast responses under any DB load (8s budget for cloud Postgres)
     const withTimeout = <T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => {
       return Promise.race([
         promise,
@@ -76,11 +106,17 @@ export class ProfilesController {
 
     const [overview, topicProgress, activity, badges, history, userAttemptsRaw, publishedTestsRaw] =
       await Promise.all([
-        withTimeout(this.progressService.getOverview(user.id).catch(() => null), 2500, null),
-        withTimeout(this.progressService.getTopicProgress(user.id).catch(() => null), 2500, null),
-        withTimeout(this.progressService.getActivitySummary(user.id, { startDate: oneYearAgo }).catch(() => null), 2500, null),
-        withTimeout(this.gamificationService.getBadges(user.id, { page: 1, limit: 50 }).catch(() => null), 2500, null),
-        withTimeout(this.progressService.getSubmissionHistory(user.id, { limit: 20 }).catch(() => null), 2500, null),
+        withTimeout(this.progressService.getOverview(user.id).catch(() => null), 8000, null),
+        withTimeout(this.progressService.getTopicProgress(user.id).catch(() => null), 8000, null),
+        withTimeout(
+          this.progressService
+            .getActivitySummary(user.id, { startDate: oneYearAgo, tzOffsetMinutes })
+            .catch(() => null),
+          8000,
+          null,
+        ),
+        withTimeout(this.gamificationService.getBadges(user.id, { page: 1, limit: 50 }).catch(() => null), 8000, null),
+        withTimeout(this.progressService.getSubmissionHistory(user.id, { limit: 50 }).catch(() => null), 8000, null),
         withTimeout(
           this.prisma.testAttempt.findMany({
             where: { userId: user.id },
@@ -101,7 +137,7 @@ export class ProfilesController {
             },
             orderBy: { createdAt: 'desc' },
           }).catch(() => []),
-          2500,
+          8000,
           []
         ),
         withTimeout(
@@ -119,7 +155,7 @@ export class ProfilesController {
             },
             orderBy: { createdAt: 'desc' },
           }).catch(() => []),
-          1500,
+          6000,
           []
         ),
       ]);

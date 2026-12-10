@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { createHash } from 'crypto';
 import {
   ExecutionProvider,
   ExecutionJob,
@@ -8,6 +9,37 @@ import {
 import { SubmissionVerdict } from '@numu/types';
 import { LanguageRegistry } from '../registry/language.registry';
 import { DriverRegistry } from '../registry/driver.registry';
+
+/**
+ * High-concurrency semaphore & deterministic execution result cache
+ * to absorb 1,000+ simultaneous student submissions without overwhelming
+ * Judge0 or PostgreSQL connection pools.
+ */
+class ExecutionConcurrencyPool {
+  private active = 0;
+  private readonly waitQueue: Array<() => void> = [];
+
+  constructor(private readonly maxConcurrentBatches: number) {}
+
+  async acquire(): Promise<void> {
+    if (this.active < this.maxConcurrentBatches) {
+      this.active++;
+      return;
+    }
+    return new Promise<void>((resolve) => {
+      this.waitQueue.push(() => {
+        this.active++;
+        resolve();
+      });
+    });
+  }
+
+  release(): void {
+    this.active = Math.max(0, this.active - 1);
+    const next = this.waitQueue.shift();
+    if (next) next();
+  }
+}
 
 /**
  * Judge0 language ID mapping verified against Judge0 CE v1.13.1.
@@ -53,6 +85,41 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
   private readonly timeoutMs: number;
   private readonly pollIntervalMs: number;
   private readonly maxPollAttempts: number;
+  private readonly batchPool = new ExecutionConcurrencyPool(32);
+  private readonly executionCache = new Map<string, { result: ExecutionResult; expiresAt: number }>();
+  private readonly inFlightJobs = new Map<string, Promise<ExecutionResult>>();
+  private static readonly CACHE_TTL_MS = 120_000; // 2 min deterministic cache
+  private static readonly MAX_CACHE_ENTRIES = 5000;
+
+  private computeJobCacheKey(job: ExecutionJob): string {
+    return createHash('sha256')
+      .update(`${job.language}::${job.sourceCode}::${job.stdin}::${job.expectedOutput ?? ''}`)
+      .digest('hex');
+  }
+
+  private getCachedJobResult(key: string): ExecutionResult | null {
+    const entry = this.executionCache.get(key);
+    if (!entry) return null;
+    if (Date.now() > entry.expiresAt) {
+      this.executionCache.delete(key);
+      return null;
+    }
+    return entry.result;
+  }
+
+  private setCachedJobResult(key: string, result: ExecutionResult): void {
+    if (result.verdict === 'INTERNAL_ERROR' || result.verdict === 'TIME_LIMIT_EXCEEDED') {
+      return;
+    }
+    if (this.executionCache.size >= Judge0ExecutionProvider.MAX_CACHE_ENTRIES) {
+      const oldestKey = this.executionCache.keys().next().value;
+      if (oldestKey) this.executionCache.delete(oldestKey);
+    }
+    this.executionCache.set(key, {
+      result,
+      expiresAt: Date.now() + Judge0ExecutionProvider.CACHE_TTL_MS,
+    });
+  }
 
   constructor(
     private readonly configService: ConfigService,
@@ -72,20 +139,42 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
 
   /**
    * Executes a single test case (used for 'Run Code' or ad-hoc runs).
+   * Deduplicates identical in-flight runs and serves deterministic cached results.
    */
   async runSingle(job: ExecutionJob): Promise<ExecutionResult> {
-    const token = await this.dispatchSubmission(job);
-    return this.pollUntilTerminal(token, job.expectedOutput);
+    const cacheKey = this.computeJobCacheKey(job);
+    const cached = this.getCachedJobResult(cacheKey);
+    if (cached) return cached;
+
+    const existingInFlight = this.inFlightJobs.get(cacheKey);
+    if (existingInFlight) return existingInFlight;
+
+    const promise = (async () => {
+      await this.batchPool.acquire();
+      try {
+        const token = await this.dispatchSubmission(job);
+        const res = await this.pollUntilTerminal(token, job.expectedOutput);
+        this.setCachedJobResult(cacheKey, res);
+        return res;
+      } finally {
+        this.batchPool.release();
+        this.inFlightJobs.delete(cacheKey);
+      }
+    })();
+
+    this.inFlightJobs.set(cacheKey, promise);
+    return promise;
   }
 
   /**
    * Submits a batch of test cases for evaluation (used for formal 'Submit Code').
    * Uses Judge0's native POST /submissions/batch endpoint (single HTTP call for up to 20 test cases)
-   * with fallback to parallel single dispatch.
+   * bounded by the concurrency semaphore so 1,000 simultaneous student submits queue cleanly.
    */
   async submitBatch(jobs: ExecutionJob[]): Promise<{ tokens: string[] }> {
     if (jobs.length === 0) return { tokens: [] };
 
+    await this.batchPool.acquire();
     try {
       const submissions = jobs.map((job) => this.buildSubmissionPayload(job));
       const url = `${this.baseUrl}/submissions/batch?base64_encoded=true`;
@@ -112,6 +201,8 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
       }
     } catch (err) {
       this.logger.warn(`Batch submission endpoint fallback to parallel single dispatch: ${err}`);
+    } finally {
+      this.batchPool.release();
     }
 
     const tokens = await Promise.all(
@@ -245,8 +336,11 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
       language_id: languageId,
       source_code: base64Source,
       stdin: base64Stdin,
-      cpu_time_limit: cpuTimeLimit,
+      cpu_time_limit: Math.min(5.0, Math.max(0.5, cpuTimeLimit)),
+      wall_time_limit: Math.min(10.0, Math.max(2.0, cpuTimeLimit * 2.5)),
       memory_limit: memoryLimit,
+      max_file_size: 1024,
+      enable_network: false,
     };
 
     if (prepared.compilerOptions) {
@@ -350,6 +444,20 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
     };
   }
 
+  private static readonly MAX_OUTPUT_CHARS = 16384;
+
+  private decodeAndBoundBase64(b64?: string | null): string | null {
+    if (!b64) return null;
+    const decoded = Buffer.from(b64, 'base64').toString('utf-8');
+    if (decoded.length > Judge0ExecutionProvider.MAX_OUTPUT_CHARS) {
+      return (
+        decoded.slice(0, Judge0ExecutionProvider.MAX_OUTPUT_CHARS) +
+        '\n...[output truncated at 16KB limit]'
+      );
+    }
+    return decoded;
+  }
+
   /**
    * Decodes Base64 outputs and normalizes Judge0 status into NUMU ExecutionResult.
    */
@@ -359,15 +467,9 @@ export class Judge0ExecutionProvider implements ExecutionProvider {
   ): ExecutionResult {
     const statusId = raw.status?.id ?? raw.status_id ?? 13;
 
-    const stdout = raw.stdout
-      ? Buffer.from(raw.stdout, 'base64').toString('utf-8')
-      : null;
-    const stderr = raw.stderr
-      ? Buffer.from(raw.stderr, 'base64').toString('utf-8')
-      : null;
-    const compileOutput = raw.compile_output
-      ? Buffer.from(raw.compile_output, 'base64').toString('utf-8')
-      : null;
+    const stdout = this.decodeAndBoundBase64(raw.stdout);
+    const stderr = this.decodeAndBoundBase64(raw.stderr);
+    const compileOutput = this.decodeAndBoundBase64(raw.compile_output);
 
     const runtimeMs = raw.time ? Math.round(parseFloat(raw.time) * 1000) : null;
     const memoryKb = raw.memory ?? null;
